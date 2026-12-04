@@ -46,31 +46,84 @@ class DictionaryRepositoryImpl(private val openDatabase: () -> SQLiteDatabase) :
         val database = database()
         return withContext(Dispatchers.IO) {
             database.rawQuery(
-                """SELECT traditional, simplified, pinyin_marked, pinyin_numbered, definitions, hsk_level, freq_rank
-                   FROM entries WHERE simplified = ? OR traditional = ?
-                   ORDER BY freq_rank IS NULL, freq_rank, id""",
+                "SELECT $COLUMNS FROM entries WHERE simplified = ? OR traditional = ? ORDER BY $ORDER",
                 arrayOf(word, word),
-            ).use { c ->
-                buildList {
-                    while (c.moveToNext()) add(
-                        DictEntry(
-                            traditional = c.getString(0),
-                            simplified = c.getString(1),
-                            pinyin = c.getString(2),
-                            pinyinNumbered = c.getString(3),
-                            definitions = c.getString(4).split(DEF_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() },
-                            hskLevel = if (c.isNull(5)) null else c.getInt(5),
-                            frequencyRank = if (c.isNull(6)) null else c.getInt(6),
-                        )
-                    )
+            ).use { c -> buildList { while (c.moveToNext()) add(c.toEntry()) } }
+        }
+    }
+
+    override suspend fun lookupMany(words: Collection<String>): Map<String, List<DictEntry>> {
+        val wanted = words.filter { it.isNotEmpty() }.distinct()
+        if (wanted.isEmpty()) return emptyMap()
+        val database = database()
+        return withContext(Dispatchers.IO) {
+            val result = LinkedHashMap<String, MutableList<DictEntry>>()
+            // Each word is bound twice (simplified IN + traditional IN): MAX_PARAMS / 2 words per query.
+            for (chunk in wanted.chunked(MAX_PARAMS / 2)) {
+                val set = chunk.toHashSet()
+                val marks = chunk.joinToString(",") { "?" }
+                database.rawQuery(
+                    "SELECT $COLUMNS FROM entries WHERE simplified IN ($marks) OR traditional IN ($marks) ORDER BY $ORDER",
+                    (chunk + chunk).toTypedArray(),
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val e = c.toEntry()
+                        if (e.simplified in set) result.getOrPut(e.simplified) { mutableListOf() }.add(e)
+                        if (e.traditional != e.simplified && e.traditional in set) result.getOrPut(e.traditional) { mutableListOf() }.add(e)
+                    }
                 }
             }
+            result
+        }
+    }
+
+    override suspend fun sampleByHsk(level: Int, count: Int, seed: Long): List<DictEntry> {
+        if (count <= 0) return emptyList()
+        val database = database()
+        return withContext(Dispatchers.IO) {
+            // Best entry per simplified headword at this level (lookup order), in a stable headword order.
+            val best = LinkedHashMap<String, DictEntry>()
+            database.rawQuery(
+                "SELECT $COLUMNS FROM entries WHERE hsk_level = ? ORDER BY simplified, $ORDER",
+                arrayOf(level.toString()),
+            ).use { c -> while (c.moveToNext()) { val e = c.toEntry(); best.putIfAbsent(e.simplified, e) } }
+            val random = java.util.Random(seed)
+            val (common, rare) = best.values.partition { it.frequencyRank != null }
+            // Prefer headwords with a frequency rank; fall back to the rest only if there are too few.
+            (common.shuffled(random) + rare.shuffled(random)).take(count)
+        }
+    }
+
+    /** Distinct simplified headwords with 1 <= hsk_level <= [maxLevel] (placement: "mark these known"). */
+    internal suspend fun headwordsUpToHsk(maxLevel: Int): List<String> {
+        if (maxLevel < 1) return emptyList()
+        val database = database()
+        return withContext(Dispatchers.IO) {
+            database.rawQuery(
+                "SELECT DISTINCT simplified FROM entries WHERE hsk_level IS NOT NULL AND hsk_level >= 1 AND hsk_level <= ?",
+                arrayOf(maxLevel.toString()),
+            ).use { c -> buildList { while (c.moveToNext()) c.getString(0)?.takeIf { it.isNotEmpty() }?.let { add(it) } } }
         }
     }
 
     companion object {
         const val ASSET_NAME = "cedict.db"
         private const val DEF_SEPARATOR = '\u001f'
+        /** SQLite's historical bound-parameter limit is 999; stay well below it. */
+        internal const val MAX_PARAMS = 500
+        private const val COLUMNS = "traditional, simplified, pinyin_marked, pinyin_numbered, definitions, hsk_level, freq_rank"
+        /** Most frequent reading first, unranked last, then file order. */
+        private const val ORDER = "freq_rank IS NULL, freq_rank, id"
+
+        private fun android.database.Cursor.toEntry() = DictEntry(
+            traditional = getString(0),
+            simplified = getString(1),
+            pinyin = getString(2),
+            pinyinNumbered = getString(3),
+            definitions = getString(4).split(DEF_SEPARATOR).map { it.trim() }.filter { it.isNotEmpty() },
+            hskLevel = if (isNull(5)) null else getInt(5),
+            frequencyRank = if (isNull(6)) null else getInt(6),
+        )
         private const val PREFS = "dictionary"
         private const val KEY_APP_UPDATE = "installed_for_app_update_time"
 
@@ -142,6 +195,4 @@ class DictionaryRepositoryImpl(private val openDatabase: () -> SQLiteDatabase) :
         }
     }
 
-    override suspend fun lookupMany(words: Collection<String>): Map<String, List<dev.flecart.reading.model.DictEntry>> = TODO("Wave 3: data agent")
-    override suspend fun sampleByHsk(level: Int, count: Int, seed: Long): List<dev.flecart.reading.model.DictEntry> = TODO("Wave 3: data agent")
 }

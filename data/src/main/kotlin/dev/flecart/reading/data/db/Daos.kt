@@ -70,6 +70,14 @@ interface WordDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(word: WordEntity): Long
 
+    /** Inserts rows whose word is not present yet; returns the rowid per row, -1 where it already existed. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(words: List<WordEntity>): List<Long>
+
+    /** Sets [status] on those of [words] whose current status is [fromStatus]; returns rows changed. */
+    @Query("UPDATE words SET status = :status, updatedAtMillis = :now WHERE status = :fromStatus AND word IN (:words)")
+    suspend fun setStatusWhere(words: List<String>, fromStatus: String, status: String, now: Long): Int
+
     @Upsert
     suspend fun upsert(word: WordEntity)
 
@@ -108,11 +116,15 @@ interface CardDao {
     @Query("SELECT type FROM cards WHERE word = :word")
     suspend fun typesForWord(word: String): List<String>
 
-    @Query("SELECT * FROM cards WHERE suspended = 0 AND dueMillis <= :now ORDER BY dueMillis, id LIMIT :limit")
+    // Legacy USE_IT rows (USE_IT is no longer a persisted card type) are never scheduled.
+    @Query("SELECT * FROM cards WHERE suspended = 0 AND type != 'USE_IT' AND dueMillis <= :now ORDER BY dueMillis, id LIMIT :limit")
     suspend fun due(now: Long, limit: Int): List<CardEntity>
 
-    @Query("SELECT COUNT(*) FROM cards WHERE suspended = 0 AND dueMillis <= :now")
+    @Query("SELECT COUNT(*) FROM cards WHERE suspended = 0 AND type != 'USE_IT' AND dueMillis <= :now")
     fun dueCount(now: Long): Flow<Int>
+
+    @Query("SELECT * FROM cards WHERE word = :word AND type = :type ORDER BY id LIMIT 1")
+    suspend fun cardOfType(word: String, type: String): CardEntity?
 
     /** Words whose every active non-USE_IT card has stability >= [minStability]; least recently reviewed first. */
     @Query(

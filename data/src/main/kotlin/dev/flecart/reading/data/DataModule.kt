@@ -8,6 +8,7 @@ import dev.flecart.reading.data.repo.AiSettingsRepository
 import dev.flecart.reading.data.repo.AiSettingsRepositoryImpl
 import dev.flecart.reading.data.repo.AppGraph
 import dev.flecart.reading.data.repo.BackupRepository
+import dev.flecart.reading.data.repo.BackupRepositoryImpl
 import dev.flecart.reading.data.repo.CardRepository
 import dev.flecart.reading.data.repo.CardRepositoryImpl
 import dev.flecart.reading.data.repo.DictionaryRepository
@@ -24,20 +25,25 @@ object DataModule {
     fun create(context: Context): AppGraph {
         val app = context.applicationContext
         val db = AppDatabase.build(app)
+        val dictionary = DictionaryRepositoryImpl.fromAsset(app)
         val aiSettings = AiSettingsRepositoryImpl(app.getSharedPreferences(AiSettingsRepositoryImpl.PREFS_NAME, Context.MODE_PRIVATE))
         return object : AppGraph {
             override val library: LibraryRepository = LibraryRepositoryImpl(db, app.filesDir)
-            override val dictionary: DictionaryRepository = DictionaryRepositoryImpl.fromAsset(app)
-            override val words: WordRepository = WordRepositoryImpl(db)
+            override val dictionary: DictionaryRepository = dictionary
+            override val words: WordRepository =
+                WordRepositoryImpl(db, System::currentTimeMillis) { maxLevel -> dictionary.headwordsUpToHsk(maxLevel) }
             override val cards: CardRepository = CardRepositoryImpl(db)
             override val aiSettings: AiSettingsRepository = aiSettings
             override val ai: AiGateway = AiGatewayImpl.create(app, aiSettings)
             override val tutor: TutorRepository =
                 TutorRepositoryImpl(db, app.getSharedPreferences(TutorRepositoryImpl.PREFS_NAME, Context.MODE_PRIVATE))
-            override val backup: BackupRepository = object : BackupRepository {
-                override suspend fun export(out: java.io.OutputStream) = TODO("Wave 3: data agent")
-                override suspend fun import(input: java.io.InputStream) = TODO("Wave 3: data agent")
-            }
+            override val backup: BackupRepository = BackupRepositoryImpl(
+                db = db,
+                dbFile = app.getDatabasePath(AppDatabase.NAME),
+                prefs = { name -> app.getSharedPreferences(name, Context.MODE_PRIVATE) },
+                prefsNames = BackupRepositoryImpl.DEFAULT_PREFS,
+                closeDatabase = { db.close() },
+            )
             override val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
         }
     }

@@ -31,7 +31,7 @@ class CardRepositoryImpl(
 
     override suspend fun addCardsForWord(word: String, sentence: String?, bookId: Long?, chapterIndex: Int?) {
         val now = clock()
-        val wanted = defaultCardTypes(sentence)
+        val wanted = defaultCardTypes(sentence).filter { it != CardType.USE_IT }
         db.withTransaction {
             val existing = cards.typesForWord(word).toSet()
             for (type in wanted) {
@@ -66,7 +66,8 @@ class CardRepositoryImpl(
                 ReviewLogEntity(cardId = cardId, rating = rating.value, reviewedAtMillis = nowMillis,
                     elapsedDays = elapsedDays, scheduledDays = after.scheduledDays, answer = answer, aiFeedback = aiFeedback)
             )
-            val all = cards.cardsForWord(current.word).filter { !it.suspended }
+            // Legacy USE_IT rows are ignored: they are never reviewed any more.
+            val all = cards.cardsForWord(current.word).filter { !it.suspended && it.type != CardType.USE_IT.name }
             if (all.isNotEmpty() && all.all { it.stability >= KNOWN_STABILITY_DAYS }) {
                 words.insertIgnore(WordEntity(word = current.word, status = WordStatus.KNOWN.name, updatedAtMillis = nowMillis))
                 words.setStatus(current.word, WordStatus.KNOWN.name, nowMillis)
@@ -96,6 +97,7 @@ class CardRepositoryImpl(
     companion object {
         const val KNOWN_STABILITY_DAYS = 21.0
         const val USE_IT_STABILITY_DAYS = 7.0
+        private const val STREAK_WINDOW_DAYS = 64L
         private const val DAY_MS = 86_400_000L
 
         fun defaultCardTypes(sentence: String?): List<CardType> = buildList {
@@ -105,9 +107,33 @@ class CardRepositoryImpl(
         }
     }
 
-    override suspend fun reviewStreak(nowMillis: Long): Int = TODO("Wave 3: data agent")
-    override suspend fun recordUseIt(word: String, rating: dev.flecart.reading.model.Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card? =
-        TODO("Wave 3: data agent")
+    override suspend fun reviewStreak(nowMillis: Long): Int {
+        val z = zone()
+        val today = Instant.ofEpochMilli(nowMillis).atZone(z).toLocalDate()
+        fun LocalDate.startMillis() = atStartOfDay(z).toInstant().toEpochMilli()
+        var streak = 0
+        var day = today
+        var windowEnd = today.plusDays(1).startMillis()
+        var first = true
+        // Walk back one window of local days at a time until a day without reviews.
+        while (true) {
+            val windowStart = day.minusDays(STREAK_WINDOW_DAYS - 1)
+            val reviewed = cards.reviewTimes(windowStart.startMillis(), windowEnd)
+                .mapTo(HashSet()) { Instant.ofEpochMilli(it).atZone(z).toLocalDate() }
+            if (first) {
+                first = false
+                if (today !in reviewed) day = today.minusDays(1)   // today not done yet: streak may still end yesterday
+            }
+            while (!day.isBefore(windowStart) && day in reviewed) { streak++; day = day.minusDays(1) }
+            if (!day.isBefore(windowStart)) return streak
+            windowEnd = windowStart.startMillis()
+        }
+    }
+
+    override suspend fun recordUseIt(word: String, rating: Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card? {
+        val card = cards.cardOfType(word, CardType.MEANING_TO_WORD.name) ?: return null
+        return review(card.id, rating, nowMillis, answer = sentence, aiFeedback = aiFeedback)
+    }
 }
 
 internal fun CardEntity.toSrs() = SrsState(

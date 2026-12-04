@@ -7,10 +7,15 @@ import dev.flecart.reading.model.WordStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-class WordRepositoryImpl(
+class WordRepositoryImpl internal constructor(
     private val db: AppDatabase,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long,
+    /** Distinct simplified headwords with hsk_level <= the argument (backed by the dictionary in production). */
+    private val hskHeadwords: suspend (maxLevel: Int) -> Collection<String>,
 ) : WordRepository {
+
+    constructor(db: AppDatabase, clock: () -> Long = System::currentTimeMillis) :
+        this(db, clock, { throw IllegalStateException("WordRepositoryImpl was built without a dictionary") })
 
     private val dao = db.words()
 
@@ -52,8 +57,41 @@ class WordRepositoryImpl(
     suspend fun info(word: String): WordInfo? =
         dao.word(word)?.let { WordInfo(it.word, it.status.toWordStatus(), it.encounters, it.lookups) }
 
-    override suspend fun markHskLevelsKnown(maxLevel: Int): Int = TODO("Wave 3: data agent (needs dictionary)")
-    override suspend fun markNewAsKnown(words: Collection<String>): Int = TODO("Wave 3: data agent")
+    override suspend fun markHskLevelsKnown(maxLevel: Int): Int {
+        if (maxLevel < 1) return 0
+        val headwords = hskHeadwords(maxLevel).filter { it.isNotEmpty() }.distinct()
+        if (headwords.isEmpty()) return 0
+        val now = clock()
+        // Absent -> KNOWN (insert) and NEW -> KNOWN (a NEW row from recordEncounters means "not yet judged",
+        // same as absent). LEARNING/KNOWN/IGNORED rows are left untouched.
+        return db.withTransaction {
+            headwords.chunked(BATCH).sumOf { chunk ->
+                val inserted = dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = now) })
+                    .count { it != -1L }
+                // Freshly inserted rows are already KNOWN, so they are not counted twice here.
+                inserted + dao.setStatusWhere(chunk, WordStatus.NEW.name, WordStatus.KNOWN.name, now)
+            }
+        }
+    }
+
+    override suspend fun markNewAsKnown(words: Collection<String>): Int {
+        val wanted = words.filter { it.isNotEmpty() }.distinct()
+        if (wanted.isEmpty()) return 0
+        val now = clock()
+        return db.withTransaction {
+            wanted.chunked(BATCH).sumOf { chunk ->
+                val inserted = dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = now) })
+                    .count { it != -1L }
+                // Freshly inserted rows are already KNOWN, so they are not counted twice here.
+                inserted + dao.setStatusWhere(chunk, WordStatus.NEW.name, WordStatus.KNOWN.name, now)
+            }
+        }
+    }
+
+    private companion object {
+        /** Rows / bound parameters per statement (SQLite limit is 999 on older Android). */
+        const val BATCH = 500
+    }
 }
 
 internal fun String.toWordStatus(): WordStatus = runCatching { WordStatus.valueOf(this) }.getOrDefault(WordStatus.NEW)
