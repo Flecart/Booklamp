@@ -50,7 +50,7 @@ class BookLexiconRepositoryTest {
         override suspend fun sampleByHsk(level: Int, count: Int, seed: Long): List<DictEntry> = emptyList()
     }
 
-    private var reply: Result<String> = Result.success("reply")
+    private var reply: Result<String> = Result.success(TERMS_REPLY)
     private val prompts = mutableListOf<List<Any>>()
     private var aiCalls = 0
     private val ai = object : AiGateway {
@@ -154,10 +154,21 @@ class BookLexiconRepositoryTest {
         assertTrue(repo.discoverWithAi(bookId, 0).isFailure)
         assertTrue(repo.discoverWithAi(bookId, 99).exceptionOrNull() is NoSuchElementException)
 
-        reply = Result.success("reply")
+        reply = Result.success(TERMS_REPLY)
         parsed = listOf(BookTerm("不远万里", TermKind.IDIOM, TermSource.AI))
         assertEquals(Result.success(1), repo.discoverWithAi(bookId, 0))
         assertEquals(3, aiCalls)
+    }
+
+    @Test fun replyWithoutATermListFailsAndIsRetried() = runBlocking {
+        reply = Result.success("<html><body>502 Bad Gateway</body></html>")
+        assertTrue(repo.discoverWithAi(bookId, 0).isFailure)
+        assertFalse(db.bookTerms().hasAiPass(bookId, 0))
+
+        // An empty list is a real answer: nothing new in this chapter.
+        reply = Result.success(TERMS_REPLY)
+        assertEquals(Result.success(0), repo.discoverWithAi(bookId, 0))
+        assertTrue(db.bookTerms().hasAiPass(bookId, 0))
     }
 
     @Test fun longChaptersAreCappedInThePrompt() = runBlocking {
@@ -174,5 +185,10 @@ class BookLexiconRepositoryTest {
         assertEquals(emptyMap<String, BookTerm>(), terms())
         assertFalse(db.bookTerms().isMined(bookId))
         assertFalse(db.bookTerms().hasAiPass(bookId, 0))
+    }
+
+    private companion object {
+        /** A well-formed reply; the fake parser decides which terms it holds. */
+        const val TERMS_REPLY = """{"terms": []}"""
     }
 }

@@ -44,9 +44,10 @@ class BookLexiconRepositoryImpl(
     private val books = db.books()
     private val dao = db.bookTerms()
     private val cache = ConcurrentHashMap<Long, CachedLexicon>()
-    /** One mining run and one AI pass at a time, so concurrent callers never repeat the same work. */
+    /** One mining run at a time, so concurrent callers never mine a book twice. */
     private val miningMutex = Mutex()
-    private val aiMutex = Mutex()
+    /** One AI pass per (book, chapter) at a time; passes over different chapters run side by side. */
+    private val aiLocks = ConcurrentHashMap<Pair<Long, Int>, Mutex>()
 
     private class CachedLexicon(val terms: List<BookTerm>, val lexicon: BookLexicon)
 
@@ -80,7 +81,7 @@ class BookLexiconRepositoryImpl(
     }
 
     override suspend fun discoverWithAi(bookId: Long, chapterIndex: Int): Result<Int> = try {
-        aiMutex.withLock {
+        aiLocks.getOrPut(bookId to chapterIndex) { Mutex() }.withLock {
             if (dao.hasAiPass(bookId, chapterIndex)) return@withLock Result.success(0)
             val book = books.book(bookId) ?: throw NoSuchElementException("No book $bookId")
             val chapter = books.chapter(bookId, chapterIndex)
@@ -89,8 +90,11 @@ class BookLexiconRepositoryImpl(
             val system = prompt(book.title, chapter.title, chapter.text.capped(MAX_PROMPT_CHARS), known)
             val reply = ai.complete(system, listOf(ChatMessage(ChatRole.USER, USER_REQUEST))).getOrThrow()
             check(reply.isNotBlank()) { "Empty reply from the AI" }
+            val terms = parse(reply)
+            // A reply with no list at all (a proxy error page, a refusal) is not a "nothing new" answer.
+            check(terms.isNotEmpty() || '[' in reply) { "AI reply has no term list: ${reply.take(80)}" }
             val lexicon = dictionary.lexicon()
-            val found = parse(reply).filter { it.isUsefulIn(chapter.text, lexicon) }.distinctBy { it.text }
+            val found = terms.filter { it.isUsefulIn(chapter.text, lexicon) }.distinctBy { it.text }
             val added = db.withTransaction {
                 val rowIds = dao.insertIgnore(found.map { it.toEntity(bookId) })
                 found.zip(rowIds).filter { (_, rowId) -> rowId == -1L }
