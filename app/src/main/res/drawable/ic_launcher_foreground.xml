@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- open book: left and right pages curving down to the spine -->
+    <path android:fillColor="@color/brand_paper"
+        android:pathData="M53,62 C46,57 38,56 30,57 L30,77 C38,76 46,77 53,81 Z"/>
+    <path android:fillColor="@color/brand_paper"
+        android:pathData="M55,62 C62,57 70,56 78,57 L78,77 C70,76 62,77 55,81 Z"/>
+    <!-- text lines on the pages -->
+    <path android:strokeColor="@color/brand_ink" android:strokeWidth="1.4" android:strokeLineCap="round"
+        android:pathData="M35,63.5 C40,63 45,63.5 49,65.5 M35,68.5 C40,68 45,68.5 49,70.5 M59,65.5 C63,63.5 68,63 73,63.5 M59,70.5 C63,68.5 68,68 73,68.5"/>
+    <!-- one highlighted (unknown) word -->
+    <path android:strokeColor="@color/brand_seal" android:strokeWidth="2.2" android:strokeLineCap="round"
+        android:pathData="M37,73.5 C40,73.2 42,73.4 44,73.8"/>
+    <!-- flame rising from the spine -->
+    <path android:fillColor="@color/brand_flame"
+        android:pathData="M54,30 C60,38 63,44 62,50 C61,56 57,59 54,59 C51,59 47,56 46,50 C45.5,45 49,41 51,38 C51.5,42 53,44 54.5,44 C55,40 54.5,35 54,30 Z"/>
+    <path android:fillColor="@color/brand_flame_core"
+        android:pathData="M54,44 C57,48 58,51 57.5,53.5 C57,56 55.5,57 54,57 C52.5,57 51,56 50.5,53.5 C50.2,51 52,48 54,44 Z"/>
+</vector>

@@ -1,4 +1,4 @@
-# reading-app — Chinese EPUB reader for language learning (Android)
+# 书灯 Shudeng (reading-app) — Chinese EPUB reader for language learning (Android)
 
 Learner: HSK 4. Read novels as EPUB, tap words for lookups, mine cards scheduled with FSRS, AI tutor via an AxonHub (Claude) proxy reached over VPN.
 Full plan: `~/.claude/plans/starry-sniffing-patterson-of-06a2a8c9-de0d-40cc-903e-69175010bcef.md`.
@@ -27,3 +27,4 @@ Full plan: `~/.claude/plans/starry-sniffing-patterson-of-06a2a8c9-de0d-40cc-903e
 - Kotlin, JVM target 17, minSdk 26, compileSdk 35. Package `dev.flecart.reading.<module>`.
 - Tests: JUnit4. Pure JVM modules need real unit tests. Features need Compose UI tests in `androidTest`.
 - UI strings: English, with Chinese where natural. The learner's level is HSK 4.
+- Brand: **书灯 Shudeng / Booklamp**. Palette: ink #1B2A41, paper #F4EBD9, flame #F2A541, seal red #C0392B (used for unknown-word highlights).

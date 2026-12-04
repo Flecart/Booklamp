@@ -1,1 +1,4 @@
-<resources><string name="app_name">读书 Reader</string></resources>
+<resources>
+    <string name="app_name">书灯 Shudeng</string>
+    <string name="tagline">Light up the words you don\'t know yet.</string>
+</resources>
