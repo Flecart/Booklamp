@@ -138,12 +138,12 @@ class NameMinerTest {
 
     @Test fun bookLexiconKeepsMinedNameInOneToken() {
         val dictionary = MapLexicon.fromTsvResource("lexicon_sample.tsv")
-        val sentence = "越之恒于风雨招摇中赶来"
+        val sentence = "沈砚舟于风雪之中赶来"
         val plain = Segmenter(dictionary).segment(sentence).map { it.text }
-        assertFalse("越之恒" in plain)
-        val terms = listOf(BookTerm("越之恒", TermKind.NAME, TermSource.MINED))
+        assertFalse("沈砚舟" in plain)
+        val terms = listOf(BookTerm("沈砚舟", TermKind.NAME, TermSource.MINED))
         val tokens = Segmenter(BookLexicon(dictionary, terms)).segment(sentence).map { it.text }
-        assertEquals("越之恒", tokens.first())
+        assertEquals("沈砚舟", tokens.first())
         assertEquals(sentence, tokens.joinToString(""))
     }
 }
