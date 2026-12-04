@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- AxonHub lives at https://axon.home.arpa behind croco's Caddy (`tls internal`).
      Its public root CA is bundled (res/raw/home_arpa_ca.crt) and trusted ONLY for *.home.arpa.
-     Cleartext is allowed for dev (emulator -> host loopback via http://10.0.2.2:8090). -->
+     Cleartext is allowed only to 10.0.2.2/localhost (emulator -> host loopback via http://10.0.2.2:8090). -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors><certificates src="system" /></trust-anchors>
     </base-config>
-    <domain-config>
+    <!-- Plain HTTP only to the emulator's alias for the dev host and to loopback. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+    <domain-config cleartextTrafficPermitted="false">
         <domain includeSubdomains="true">home.arpa</domain>
         <trust-anchors>
             <certificates src="@raw/home_arpa_ca" />

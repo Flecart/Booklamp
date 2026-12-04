@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import kotlinx.coroutines.async
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +36,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val graph = (application as ReadingApp).graph
-        val openUri: Uri? = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+        // Only on a fresh launch: after rotation/recreation the same intent must not import the book again.
+        val openUri: Uri? = if (savedInstanceState == null) intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data else null
         setContent {
             ShudengTheme {
                 CompositionLocalProvider(LocalAppGraph provides graph) { AppNav(openUri) }
@@ -53,13 +55,19 @@ fun AppNav(openUri: Uri? = null) {
     val context = LocalContext.current
     // "Open with 书灯" on an .epub file: import it, then jump to the reader.
     LaunchedEffect(openUri) {
-        if (openUri != null) {
-            runCatching {
-                context.contentResolver.openInputStream(openUri)!!.use {
-                    graph.library.importEpub(it, openUri.lastPathSegment ?: "book.epub")
-                }
-            }.onSuccess { nav.navigate("reader/$it") }
-                .onFailure { Toast.makeText(context, "Could not open EPUB: ${it.message}", Toast.LENGTH_LONG).show() }
+        if (openUri == null) return@LaunchedEffect
+        // Import in the app-lifetime scope so leaving/recomposing cannot cancel it half-way.
+        val job = graph.appScope.async {
+            context.contentResolver.openInputStream(openUri)!!.use {
+                graph.library.importEpub(it, openUri.lastPathSegment ?: "book.epub")
+            }
+        }
+        try {
+            nav.navigate("reader/${job.await()}")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Toast.makeText(context, "Could not open EPUB: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
     val entry by nav.currentBackStackEntryAsState()

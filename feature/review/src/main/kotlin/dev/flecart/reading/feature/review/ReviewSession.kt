@@ -89,7 +89,7 @@ internal fun rememberSpeaker(): Speaker {
     val speech = rememberSpeech()
     return remember(speech) {
         object : Speaker {
-            override val available get() = speech.available
+            override val available get() = speech.available.value != false
             override fun speak(text: String) = speech.speak(text)
         }
     }

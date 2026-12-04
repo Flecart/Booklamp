@@ -51,6 +51,9 @@ class WordRepositoryImpl(
 
     suspend fun info(word: String): WordInfo? =
         dao.word(word)?.let { WordInfo(it.word, it.status.toWordStatus(), it.encounters, it.lookups) }
+
+    override suspend fun markHskLevelsKnown(maxLevel: Int): Int = TODO("Wave 3: data agent (needs dictionary)")
+    override suspend fun markNewAsKnown(words: Collection<String>): Int = TODO("Wave 3: data agent")
 }
 
 internal fun String.toWordStatus(): WordStatus = runCatching { WordStatus.valueOf(this) }.getOrDefault(WordStatus.NEW)

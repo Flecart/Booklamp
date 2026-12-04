@@ -7,6 +7,7 @@ import dev.flecart.reading.data.repo.AiGatewayImpl
 import dev.flecart.reading.data.repo.AiSettingsRepository
 import dev.flecart.reading.data.repo.AiSettingsRepositoryImpl
 import dev.flecart.reading.data.repo.AppGraph
+import dev.flecart.reading.data.repo.BackupRepository
 import dev.flecart.reading.data.repo.CardRepository
 import dev.flecart.reading.data.repo.CardRepositoryImpl
 import dev.flecart.reading.data.repo.DictionaryRepository
@@ -33,6 +34,11 @@ object DataModule {
             override val ai: AiGateway = AiGatewayImpl.create(app, aiSettings)
             override val tutor: TutorRepository =
                 TutorRepositoryImpl(db, app.getSharedPreferences(TutorRepositoryImpl.PREFS_NAME, Context.MODE_PRIVATE))
+            override val backup: BackupRepository = object : BackupRepository {
+                override suspend fun export(out: java.io.OutputStream) = TODO("Wave 3: data agent")
+                override suspend fun import(input: java.io.InputStream) = TODO("Wave 3: data agent")
+            }
+            override val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
         }
     }
 }

@@ -1,5 +1,6 @@
 package dev.flecart.reading.feature.settings
 
+import dev.flecart.reading.ui.ReaderPrefs
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions

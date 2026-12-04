@@ -23,9 +23,9 @@ class AiGatewayImpl(
     private val backendFor: (AiConfig) -> AiBackend,
 ) : AiGateway {
 
-    override suspend fun status(): AiStatus {
+    override suspend fun status(config: AiConfig?): AiStatus {
         val vpn = runCatching { vpnActive() }.getOrDefault(false)
-        val config = settings.config().first() ?: return AiStatus(NetworkHint.NOT_CONFIGURED, vpn, null)
+        val config = config ?: settings.config().first() ?: return AiStatus(NetworkHint.NOT_CONFIGURED, vpn, null)
         val probe = try {
             backendFor(config).probe()
         } catch (e: kotlinx.coroutines.CancellationException) {

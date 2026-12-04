@@ -141,4 +141,7 @@ class DictionaryRepositoryImpl(private val openDatabase: () -> SQLiteDatabase) :
             prefs.edit().putLong(KEY_APP_UPDATE, appUpdate).apply()
         }
     }
+
+    override suspend fun lookupMany(words: Collection<String>): Map<String, List<dev.flecart.reading.model.DictEntry>> = TODO("Wave 3: data agent")
+    override suspend fun sampleByHsk(level: Int, count: Int, seed: Long): List<dev.flecart.reading.model.DictEntry> = TODO("Wave 3: data agent")
 }

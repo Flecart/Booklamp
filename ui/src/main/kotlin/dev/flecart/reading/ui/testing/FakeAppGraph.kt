@@ -34,10 +34,17 @@ class FakeAppGraph : AppGraph {
     private var nextId = 1L
 
     /** Convenience: add a book with chapters; returns its id. */
-    fun seedBook(title: String, chapters: List<ParsedChapter>): Long {
+    /** Recorded calls, for assertions. */
+    val lookups = mutableListOf<Triple<String, String?, Long?>>()
+    val encounters = mutableListOf<Collection<String>>()
+    val useIts = mutableListOf<Pair<String, Rating>>()
+    /** HSK level per word for placement fakes (defaults derived from [dict]). */
+    val hskOf = mutableMapOf<String, Int>()
+
+    fun seedBook(title: String, chapters: List<ParsedChapter>, currentChapter: Int = 0): Long {
         val id = nextId++
         chapterTexts[id] = chapters
-        books.value = books.value + BookSummary(id, title, "作者", null, chapters.size, 0, null)
+        books.value = books.value + BookSummary(id, title, "作者", null, chapters.size, currentChapter, null)
         return id
     }
 
@@ -59,15 +66,29 @@ class FakeAppGraph : AppGraph {
             override fun frequencyRank(word: String) = lexiconWords[word]
         }
         override suspend fun lookup(word: String) = dict[word].orEmpty()
+        override suspend fun lookupMany(words: Collection<String>) = words.filter { it in dict }.associateWith { dict.getValue(it) }
+        override suspend fun sampleByHsk(level: Int, count: Int, seed: Long) =
+            dict.values.flatten().filter { (it.hskLevel ?: hskOf[it.simplified]) == level }.shuffled(java.util.Random(seed)).take(count)
     }
 
     override val words = object : WordRepository {
         override fun statuses(): Flow<Map<String, WordStatus>> = wordStatus
         override suspend fun status(word: String) = wordStatus.value[word] ?: WordStatus.NEW
         override suspend fun setStatus(word: String, status: WordStatus) { wordStatus.value = wordStatus.value + (word to status) }
-        override suspend fun recordLookup(word: String, sentence: String?, bookId: Long?) {}
-        override suspend fun recordEncounters(words: Collection<String>) {}
+        override suspend fun recordLookup(word: String, sentence: String?, bookId: Long?) { lookups += Triple(word, sentence, bookId) }
+        override suspend fun recordEncounters(words: Collection<String>) { encounters += words.toList() }
         override fun knownCount(): Flow<Int> = wordStatus.map { m -> m.values.count { it == WordStatus.KNOWN } }
+        override suspend fun markHskLevelsKnown(maxLevel: Int): Int {
+            val levels = dict.values.flatten().associate { it.simplified to (it.hskLevel ?: hskOf[it.simplified]) } + hskOf
+            val targets = levels.filter { (w, l) -> l != null && l <= maxLevel && w !in wordStatus.value }.keys
+            wordStatus.value = wordStatus.value + targets.associateWith { WordStatus.KNOWN }
+            return targets.size
+        }
+        override suspend fun markNewAsKnown(words: Collection<String>): Int {
+            val targets = words.filter { (wordStatus.value[it] ?: WordStatus.NEW) == WordStatus.NEW }.toSet()
+            wordStatus.value = wordStatus.value + targets.associateWith { WordStatus.KNOWN }
+            return targets.size
+        }
     }
 
     override val cards = object : CardRepository {
@@ -93,7 +114,18 @@ class FakeAppGraph : AppGraph {
             return updated
         }
         override suspend fun useItCandidates(limit: Int) = cardList.value.filter { it.srs.stability >= 7 }.map { it.word }.distinct().take(limit)
-        override suspend fun reviewsPerDay(days: Int, nowMillis: Long) = List(days) { nowMillis - it * 86_400_000L to it % 3 }
+        /** Oldest first, starting at (UTC) midnights, like the real repository. */
+        override suspend fun reviewsPerDay(days: Int, nowMillis: Long): List<Pair<Long, Int>> {
+            val today = nowMillis - nowMillis % 86_400_000L
+            return List(days) { i -> val back = days - 1 - i; (today - back * 86_400_000L) to back % 3 }
+        }
+        var streak = 0
+        override suspend fun reviewStreak(nowMillis: Long) = streak
+        override suspend fun recordUseIt(word: String, rating: Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card? {
+            useIts += word to rating
+            val c = cardList.value.firstOrNull { it.word == word && it.type == CardType.MEANING_TO_WORD } ?: return null
+            return review(c.id, rating, nowMillis, sentence, aiFeedback)
+        }
     }
 
     override val aiSettings = object : AiSettingsRepository {
@@ -102,7 +134,8 @@ class FakeAppGraph : AppGraph {
     }
 
     override val ai = object : AiGateway {
-        override suspend fun status() = aiStatus
+        var lastProbedConfig: AiConfig? = null
+        override suspend fun status(config: AiConfig?) = aiStatus.also { lastProbedConfig = config }
         override suspend fun complete(system: String, messages: List<ChatMessage>) = aiReply(system, messages)
     }
 
@@ -111,4 +144,14 @@ class FakeAppGraph : AppGraph {
         override suspend fun saveSkillMap(map: SkillMap) { skill = map }
         override suspend fun saveSession(mode: String, bookId: Long?, chapterIndex: Int?, transcript: List<ChatMessage>) = nextId++
     }
+
+    var exported = 0
+    var imported = 0
+    override val backup = object : BackupRepository {
+        override suspend fun export(out: java.io.OutputStream) { out.write("fake-backup".toByteArray()); exported++ }
+        override suspend fun import(input: InputStream) { require(input.readBytes().decodeToString() == "fake-backup") { "not a backup" }; imported++ }
+    }
+
+    /** Runs immediately-dispatched in tests; tests that need ordering can await idle. */
+    override val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
 }

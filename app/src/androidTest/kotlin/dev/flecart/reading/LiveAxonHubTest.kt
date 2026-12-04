@@ -37,4 +37,32 @@ class LiveAxonHubTest {
         android.util.Log.i("LiveAxonHub", reply.take(300))
         assertTrue(reply, reply.contains("竟然"))
     }
+
+    /** HTTPS through croco's Caddy with the BUNDLED CA (network_security_config), DNS pinned to the VPN listener. */
+    @Test
+    fun httpsViaCaddyTrustsBundledCa() = runBlocking {
+        assumeTrue("no axonhubKey instrumentation arg", key.isNotBlank())
+        val vpnIp = java.net.InetAddress.getByName(args.getString("caddyIp") ?: "10.9.0.1")
+        val http = okhttp3.OkHttpClient.Builder()
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String) =
+                    if (hostname == "axon.home.arpa") listOf(vpnIp) else okhttp3.Dns.SYSTEM.lookup(hostname)
+            })
+            .build()
+        val client = ClaudeClient(AiConfig("https://axon.home.arpa/anthropic", key), http)
+        assertEquals(ProbeResult.Ok, client.probe())
+    }
+
+    /** Full app path: Keystore-encrypted settings -> AiGateway.status() -> probe. */
+    @Test
+    fun savedSettingsThroughGateway() = runBlocking {
+        assumeTrue("no axonhubKey instrumentation arg", key.isNotBlank())
+        val graph = dev.flecart.reading.data.DataModule.create(InstrumentationRegistry.getInstrumentation().targetContext)
+        graph.aiSettings.save(config)
+        val status = graph.ai.status()
+        assertEquals(status.toString(), dev.flecart.reading.data.repo.NetworkHint.OK, status.hint)
+        // unsaved-config probe with a wrong key -> AUTH_FAILED
+        val bad = graph.ai.status(config.copy(apiKey = "ah-wrong"))
+        assertEquals(bad.toString(), dev.flecart.reading.data.repo.NetworkHint.AUTH_FAILED, bad.hint)
+    }
 }

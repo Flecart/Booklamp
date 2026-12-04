@@ -104,6 +104,10 @@ class CardRepositoryImpl(
             add(CardType.MEANING_TO_WORD)
         }
     }
+
+    override suspend fun reviewStreak(nowMillis: Long): Int = TODO("Wave 3: data agent")
+    override suspend fun recordUseIt(word: String, rating: dev.flecart.reading.model.Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card? =
+        TODO("Wave 3: data agent")
 }
 
 internal fun CardEntity.toSrs() = SrsState(

@@ -36,6 +36,10 @@ interface DictionaryRepository {
     /** Lexicon backed by the bundled cedict.db asset (loaded lazily, headwords kept in memory). */
     suspend fun lexicon(): Lexicon
     suspend fun lookup(word: String): List<DictEntry>
+    /** Wave 3: batch lookup (one query), keyed by the requested word; words with no entry are absent. */
+    suspend fun lookupMany(words: Collection<String>): Map<String, List<DictEntry>>
+    /** Wave 3: random sample of headwords at an HSK 3.0 level (1..7), for the placement check. Deterministic for a given seed. */
+    suspend fun sampleByHsk(level: Int, count: Int, seed: Long): List<DictEntry>
 }
 
 data class WordInfo(val word: String, val status: WordStatus, val encounters: Int, val lookups: Int)
@@ -47,6 +51,11 @@ interface WordRepository {
     suspend fun recordLookup(word: String, sentence: String?, bookId: Long?)
     suspend fun recordEncounters(words: Collection<String>)
     fun knownCount(): Flow<Int>
+    /** Wave 3: placement. Marks every headword with hsk_level <= [maxLevel] KNOWN unless it already has a status
+     *  (never demotes LEARNING/IGNORED). Returns how many words changed. */
+    suspend fun markHskLevelsKnown(maxLevel: Int): Int
+    /** Wave 3: "I know the rest": marks the given words KNOWN only where they are currently NEW/absent. Returns count changed. */
+    suspend fun markNewAsKnown(words: Collection<String>): Int
 }
 
 data class Card(val id: Long, val word: String, val type: CardType, val sentence: String?,
@@ -61,7 +70,15 @@ interface CardRepository {
     suspend fun review(cardId: Long, rating: Rating, nowMillis: Long, answer: String? = null, aiFeedback: String? = null): Card
     /** Words whose cards are mature enough (stability >= 7 days) for USE_IT production practice. */
     suspend fun useItCandidates(limit: Int): List<String>
-    suspend fun reviewsPerDay(days: Int, nowMillis: Long): List<Pair<Long, Int>>  // (dayStartMillis, count)
+    suspend fun reviewsPerDay(days: Int, nowMillis: Long): List<Pair<Long, Int>>  // (dayStartMillis, count), OLDEST FIRST, local midnights
+    /** Wave 3: consecutive days with >= 1 review, ending today (or yesterday if none yet today). */
+    suspend fun reviewStreak(nowMillis: Long): Int
+    /**
+     * Wave 3: USE_IT is NOT a persisted card type. A "use it in a sentence" exercise for [word] applies [rating]
+     * to that word's MEANING_TO_WORD card (the production card), logging [sentence] + [aiFeedback] in review_logs.
+     * No-op returning null if the word has no MEANING_TO_WORD card.
+     */
+    suspend fun recordUseIt(word: String, rating: Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card?
 }
 
 interface AiSettingsRepository {
@@ -73,8 +90,9 @@ enum class NetworkHint { OK, VPN_OFF, VPN_ON_BUT_UNREACHABLE, AUTH_FAILED, NOT_C
 data class AiStatus(val hint: NetworkHint, val vpnActive: Boolean, val probe: ProbeResult?)
 
 interface AiGateway {
-    /** VPN check (ConnectivityManager TRANSPORT_VPN) + ClaudeClient.probe(); maps to a NetworkHint for the UI banner. */
-    suspend fun status(): AiStatus
+    /** VPN check (ConnectivityManager TRANSPORT_VPN) + ClaudeClient.probe(); maps to a NetworkHint for the UI banner.
+     *  Wave 3: pass [config] to probe unsaved settings (Settings "Test connection"); null = saved config. */
+    suspend fun status(config: AiConfig? = null): AiStatus
     suspend fun complete(system: String, messages: List<ChatMessage>): Result<String>
 }
 
@@ -82,6 +100,15 @@ interface TutorRepository {
     suspend fun skillMap(): SkillMap
     suspend fun saveSkillMap(map: SkillMap)
     suspend fun saveSession(mode: String, bookId: Long?, chapterIndex: Int?, transcript: List<ChatMessage>): Long
+}
+
+/** Wave 3: whole-database backup so learning progress survives reinstalls / phone changes. */
+interface BackupRepository {
+    /** Writes a consistent snapshot (checkpointed reading.db + reader prefs JSON) as a zip to [out]. */
+    suspend fun export(out: java.io.OutputStream)
+    /** Replaces all learning data from a zip made by [export]; validates first, throws IllegalArgumentException if invalid.
+     *  Caller must restart the app process afterwards (the graph holds the old DB). */
+    suspend fun import(input: InputStream)
 }
 
 /** Manual DI container, created once in Application. */
@@ -93,6 +120,9 @@ interface AppGraph {
     val aiSettings: AiSettingsRepository
     val ai: AiGateway
     val tutor: TutorRepository
+    val backup: BackupRepository
+    /** App-lifetime scope for writes that must survive leaving a screen (position saves, status changes). */
+    val appScope: kotlinx.coroutines.CoroutineScope
 }
 
 /** Feature modules get the graph via (application as AppGraphProvider).graph */

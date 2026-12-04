@@ -1,4 +1,4 @@
-package dev.flecart.reading.feature.settings
+package dev.flecart.reading.ui
 
 import android.content.Context
 import android.content.SharedPreferences

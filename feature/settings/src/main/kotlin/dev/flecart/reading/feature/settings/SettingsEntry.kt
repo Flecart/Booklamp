@@ -16,7 +16,7 @@ fun SettingsScreen() {
 /**
  * CONTRACT (frozen): reusable banner other features show before/around AI actions.
  * VPN_OFF -> "AxonHub not reachable – turn on your VPN" + button opening Settings.ACTION_VPN_SETTINGS.
- * VPN_ON_BUT_UNREACHABLE -> "VPN is on but AxonHub is unreachable – check URL". AUTH_FAILED -> "check API key".
+ * VPN_ON_BUT_UNREACHABLE -> "VPN is on but AxonHub is unreachable – check the URL". AUTH_FAILED -> "AxonHub rejected the API key – check Settings".
  * NOT_CONFIGURED -> "Set up AI in Settings". OK -> renders nothing.
  */
 @Composable

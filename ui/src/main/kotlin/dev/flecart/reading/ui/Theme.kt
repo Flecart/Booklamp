@@ -23,7 +23,13 @@ object Brand {
 
 private val Light = lightColorScheme(
     primary = Brand.Ink, onPrimary = Brand.Paper,
+    primaryContainer = Color(0xFFDCE3EE), onPrimaryContainer = Brand.Ink,
     secondary = Brand.Flame, onSecondary = Brand.Ink,
+    secondaryContainer = Brand.FlameCore, onSecondaryContainer = Brand.Ink,
+    tertiaryContainer = Color(0xFFF6D5D1), onTertiaryContainer = Color(0xFF5C1A12),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF8F2E6),
+    surfaceContainer = Color(0xFFF4EBD9), surfaceContainerHigh = Color(0xFFEFE4CF),
+    surfaceContainerHighest = Color(0xFFE9DDC5), outline = Color(0xFF8A8172), outlineVariant = Color(0xFFD9CEB9),
     tertiary = Brand.Seal, onTertiary = Color.White,
     background = Color(0xFFFBF7EF), onBackground = Brand.Ink,
     surface = Color(0xFFFBF7EF), onSurface = Brand.Ink,
@@ -32,7 +38,13 @@ private val Light = lightColorScheme(
 )
 private val Dark = darkColorScheme(
     primary = Brand.Flame, onPrimary = Brand.Ink,
+    primaryContainer = Color(0xFF3A4B66), onPrimaryContainer = Brand.Paper,
     secondary = Brand.FlameCore, onSecondary = Brand.Ink,
+    secondaryContainer = Color(0xFF5A4520), onSecondaryContainer = Brand.FlameCore,
+    tertiaryContainer = Color(0xFF5C1A12), onTertiaryContainer = Color(0xFFF6D5D1),
+    surfaceContainerLowest = Color(0xFF0B121C), surfaceContainerLow = Color(0xFF162131),
+    surfaceContainer = Color(0xFF1B2A41), surfaceContainerHigh = Color(0xFF22324B),
+    surfaceContainerHighest = Color(0xFF2A3B56), outline = Color(0xFF8C97A8), outlineVariant = Color(0xFF3A475C),
     tertiary = Color(0xFFE57366), onTertiary = Brand.Ink,
     background = Color(0xFF111A28), onBackground = Brand.Paper,
     surface = Color(0xFF111A28), onSurface = Brand.Paper,
