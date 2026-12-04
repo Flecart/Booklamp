@@ -14,7 +14,7 @@ class PromptsTest {
         "tutor_core" to setOf("level"),
         "chapter_talk" to setOf("chapter_title", "chapter_excerpt", "due_words", "skill_map"),
         "use_it" to setOf("word", "pinyin", "definition"),
-        "explain_sentence" to setOf("sentence", "context"),
+        "explain_sentence" to setOf("level", "sentence", "context", "new_words", "learning_words", "names"),
     )
 
     @Test fun renderReplacesPlaceholders() {
