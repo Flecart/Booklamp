@@ -39,7 +39,7 @@ class RealModulesOnDeviceTest {
     @Test
     fun realEpubImportsOnDevice() = runBlocking {
         val names = testCtx.assets.list("")?.toList().orEmpty()
-        assumeTrue("out/shanzhu.epub not generated; run tools/jjwxc2epub", "shanzhu.epub" in names)
+        assumeTrue("out/shanzhu.epub (the maintainer's private sample book) is absent", "shanzhu.epub" in names)
         val id = testCtx.assets.open("shanzhu.epub").use { graph.library.importEpub(it, "shanzhu.epub") }
         val chapters = graph.library.chapters(id)
         assertTrue("chapters=${chapters.size}", chapters.size >= 18)
