@@ -1,7 +1,7 @@
 package dev.flecart.reading.feature.tutor
 
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import dev.flecart.reading.ui.LocalAppGraph
 
 /**
  * CONTRACT (frozen entry points).
@@ -10,7 +10,9 @@ import androidx.compose.runtime.Composable
  * skill_updates block. Shows AiStatusBanner when AI is unreachable.
  */
 @Composable
-fun ChapterTalkScreen(bookId: Long, chapterIndex: Int, onBack: () -> Unit) { Text("Chapter talk (Wave 3)") }
+fun ChapterTalkScreen(bookId: Long, chapterIndex: Int, onBack: () -> Unit) {
+    ChapterTalkContent(LocalAppGraph.current, bookId, chapterIndex, onBack)
+}
 
 /**
  * Placement check (first launch, or from Settings): ~60 yes/no "do you know this word?" items sampled per HSK 3.0
@@ -18,7 +20,9 @@ fun ChapterTalkScreen(bookId: Long, chapterIndex: Int, onBack: () -> Unit) { Tex
  * [onDone] receives the level applied (0 = none).
  */
 @Composable
-fun PlacementScreen(onDone: (appliedLevel: Int) -> Unit) { Text("Placement (Wave 3)") }
+fun PlacementScreen(onDone: (appliedLevel: Int) -> Unit) {
+    PlacementContent(LocalAppGraph.current, onDone)
+}
 
 /** True once placement was completed or skipped (persisted in SharedPreferences "tutor_prefs", key "placement_done"). */
 object PlacementState {
