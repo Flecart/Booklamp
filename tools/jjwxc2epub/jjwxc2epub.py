@@ -135,7 +135,8 @@ def parse_index(html: str, novel_id: str) -> Novel:
     table_rows = soup.find_all("tr")
     for tr in table_rows:
         # Volume heading rows (class "chapterbar"/"volumnfont" on some novels).
-        if tr.get("itemprop") != "chapter":
+        # The last row is itemprop="chapter newestChapter".
+        if "chapter" not in (tr.get("itemprop") or "").split():
             vol = tr.select_one(".volumnfont")
             if vol is not None or "chapterbar" in (tr.get("class") or []):
                 text = _clean((vol or tr).get_text())
