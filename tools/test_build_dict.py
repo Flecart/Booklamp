@@ -116,6 +116,13 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(bd.export_lexicon_tsv(out, tsv, 10), 2)
             with open(tsv, encoding="utf-8") as f:
                 self.assertEqual([l for l in f.read().splitlines() if not l.startswith("#")], ["我们\t1", "行\t2"])
+            # limit 1 + HSK words: 行 is HSK so it is still exported.
+            self.assertEqual(bd.export_lexicon_tsv(out, tsv, 1, with_hsk=True), 2)
+            self.assertEqual(bd.export_lexicon_tsv(out, tsv, 1), 1)
+            pin = os.path.join(d, "pin.tsv")
+            self.assertGreaterEqual(bd.export_pinyin_tsv(out, pin, 10), 3)
+            with open(pin, encoding="utf-8") as f:
+                self.assertIn("wo3 men5\twǒ men", f.read())
 
 
 if __name__ == "__main__":

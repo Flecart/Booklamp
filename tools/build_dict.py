@@ -279,12 +279,30 @@ def export_lexicon_tsv(db_path: str, tsv_path: str, limit: int, with_hsk: bool =
     return len(rows)
 
 
+def export_pinyin_tsv(db_path: str, tsv_path: str, limit: int) -> int:
+    """Write 'numbered<TAB>marked' cross-check cases: every unusual reading plus a deterministic sample."""
+    con = sqlite3.connect(db_path)
+    rows = con.execute("SELECT DISTINCT pinyin_numbered, pinyin_marked FROM entries ORDER BY pinyin_numbered").fetchall()
+    con.close()
+    plain = re.compile(r"^(?:[A-Za-z]+[1-5] ?)+$")
+    odd = [r for r in rows if not plain.match(r[0])]
+    sample = rows[:: max(1, len(rows) // max(1, limit))][:limit]
+    picked = sorted(set(odd) | set(sample))
+    with open(tsv_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("# numbered\tmarked  (from cedict.db via tools/build_dict.py --export-pinyin-tsv)\n")
+        for n, m in picked:
+            f.write(f"{n}\t{m}\n")
+    return len(picked)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=DEFAULT_OUT, help="output SQLite path (default: %(default)s)")
     ap.add_argument("--export-lexicon-tsv", metavar="PATH", help="also export top headwords as a TSV fixture")
     ap.add_argument("--export-limit", type=int, default=5000, help="rows for --export-lexicon-tsv")
     ap.add_argument("--export-no-hsk", action="store_true", help="don't add HSK words to the TSV export")
+    ap.add_argument("--export-pinyin-tsv", metavar="PATH",
+                    help="export numbered/marked pinyin pairs to cross-check the Kotlin Pinyin implementation")
     ap.add_argument("--skip-build", action="store_true", help="reuse an existing --out db (export only)")
     args = ap.parse_args(argv)
 
@@ -299,6 +317,9 @@ def main(argv: list[str] | None = None) -> int:
         k = export_lexicon_tsv(args.out, args.export_lexicon_tsv, args.export_limit,
                                with_hsk=not args.export_no_hsk)
         print(f"exported {k} headwords to {args.export_lexicon_tsv}")
+    if args.export_pinyin_tsv:
+        k = export_pinyin_tsv(args.out, args.export_pinyin_tsv, 2000)
+        print(f"exported {k} pinyin cases to {args.export_pinyin_tsv}")
     return 0
 
 
