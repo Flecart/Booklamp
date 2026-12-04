@@ -6,9 +6,15 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 Third-party data and code
 =========================
 
+The "About & licenses" section of the app's Settings screen shows the same
+credits.
+
+Dictionary data
+---------------
+
 The dictionary database (data/src/main/assets/cedict.db) is not stored in this
-repository. tools/build_dict.py builds it from the sources below; the
-"About & licenses" section of the app's Settings screen shows the same credits.
+repository. tools/build_dict.py builds it from CC-CEDICT, complete-hsk-vocabulary
+and jieba.
 
 CC-CEDICT
   Chinese-English dictionary, MDBG export
@@ -28,6 +34,9 @@ complete-hsk-vocabulary (HSK 3.0 word levels)
 jieba dict.txt (word frequency ranks)
   https://github.com/fxsjy/jieba
   License: MIT. Copyright (c) 2013 Sun Junyi
+
+Other data and code
+-------------------
 
 chinese-xinhua idiom.json (chengyu list)
   https://github.com/pwxcoo/chinese-xinhua

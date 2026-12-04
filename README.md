@@ -2,7 +2,7 @@
 
 # 书灯 Shudeng (Booklamp)
 
-An Android EPUB reader for learners of Chinese who want to read real novels. Tap any word to look it up in CC-CEDICT and see its HSK 3.0 level. Words you don't know yet and words you are still learning are highlighted in the text. A word you look up becomes flashcards built from the sentence you met it in, and the cards are scheduled with FSRS-5 spaced repetition. Before each chapter the app suggests the unknown words worth learning first, and it tracks how much of the book you already know against a 95% coverage target. A short placement check marks the HSK words you already know, so you don't start from zero. The AI features are optional and go through your own Anthropic-compatible endpoint:
+An Android EPUB reader for learners of Chinese who want to read real novels. Tap any word to look it up in CC-CEDICT and see its HSK 3.0 level. Words you don't know yet and words you are still learning are highlighted in the text. A word you add to review becomes flashcards built from the sentence you met it in, and the cards are scheduled with FSRS-5 spaced repetition. Before each chapter the app suggests the unknown words worth learning first, and it tracks how much of the book you already know against a 95% coverage target. A short placement check marks the HSK words you already know, so you don't start from zero. The AI features are optional and go through your own Anthropic-compatible endpoint:
 - **Explain this sentence**, with follow-up questions.
 - **Chapter talk 聊章节**, a Socratic tutor that prompts you to correct your own mistakes and keeps a skill map.
 - **造句 use-it practice**, where you write your own sentence with a word you are learning.
@@ -101,7 +101,12 @@ No API key or private key is stored in this repository. The repository contains 
 - No analytics, telemetry, ads or crash reporting. The only network code is the AI client.
 - Books, words, cards and reviews stay on the device in a local database.
 - Your API key is encrypted with an AES-GCM key held in the Android Keystore, and it is never written to backups.
-- Text leaves the device only when you use an AI feature: the sentence you asked about, the chapter excerpt and your messages for chapter talk, or your sentence for 造句. It goes only to the base URL you configured.
+- Text leaves the device only for the AI features, and it goes only to the base URL you configured:
+  - **Explain:** the sentence and its paragraph, plus any follow-up questions you ask.
+  - **Chapter talk:** a chapter excerpt, your due words, your skill map and your messages.
+  - **造句:** the word and your sentences.
+  - **AI chapter pass for the book lexicon:** the book and chapter titles, the chapter text, and the terms found so far.
+- With AI unconfigured, nothing is sent.
 - Text-to-speech uses the Android TTS engine installed on your phone.
 
 ## Project layout
