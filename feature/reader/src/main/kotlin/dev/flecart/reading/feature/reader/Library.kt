@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,24 +87,26 @@ internal fun LibraryContent(graph: AppGraph, onOpenBook: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
     val books by remember(graph) { graph.library.books() }.collectAsState(initial = null)
     val snackbar = remember { SnackbarHostState() }
-    var importing by remember { mutableStateOf(false) }
+    val importStatus by EpubImports.status.collectAsState()
+    val importing = importStatus == ImportStatus.Running
     var toDelete by remember { mutableStateOf<BookSummary?>(null) }
+
+    // The import outlives this screen (see EpubImports); whichever Library composition is alive
+    // when it ends shows the result, including one recreated after a rotation.
+    LaunchedEffect(importStatus) {
+        val done = importStatus as? ImportStatus.Finished ?: return@LaunchedEffect
+        snackbar.showSnackbar(done.message)
+        EpubImports.acknowledge(done)
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            importing = true
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val name = displayName(context, uri)
-                    val stream = context.contentResolver.openInputStream(uri) ?: error("Cannot open the file")
-                    stream.use { graph.library.importEpub(it, name) }
-                }
-            }
-            importing = false
-            result.onSuccess { snackbar.showSnackbar("Imported. 开始阅读吧！") }
-                .onFailure { snackbar.showSnackbar("Import failed: ${it.message ?: it::class.java.simpleName}") }
-        }
+        val app = context.applicationContext
+        EpubImports.start(
+            graph.library,
+            displayName = { displayName(app, uri) },
+            open = { app.contentResolver.openInputStream(uri) },
+        )
     }
 
     Scaffold(
