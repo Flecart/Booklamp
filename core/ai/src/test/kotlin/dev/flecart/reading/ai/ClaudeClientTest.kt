@@ -12,6 +12,9 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -21,6 +24,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class ClaudeClientTest {
@@ -119,13 +123,20 @@ class ClaudeClientTest {
 
     @Test fun cancellationCancelsCall() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        val job = async(Dispatchers.Default) { client().complete("s", listOf(ChatMessage(ChatRole.USER, "x"))) }
+        val canceled = CountDownLatch(1)
+        val http = OkHttpClient.Builder()
+            .eventListener(object : EventListener() {
+                override fun canceled(call: Call) = canceled.countDown()
+            })
+            .build()
+        val c = ClaudeClient(AiConfig(baseUrl = server.url("/").toString(), apiKey = "k"), http)
+        val job = async(Dispatchers.Default) { c.complete("s", listOf(ChatMessage(ChatRole.USER, "x"))) }
         server.takeRequest(2, TimeUnit.SECONDS)!!
-        val started = System.nanoTime()
         job.cancel()
         runCatching { job.await() }
         assertTrue(job.isCancelled)
-        assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(2))
+        assertTrue("OkHttp call was cancelled", canceled.await(2, TimeUnit.SECONDS))
+        assertEquals(0, http.dispatcher.runningCallsCount())
     }
 
     @Test fun probeOk() = runBlocking {

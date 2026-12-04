@@ -18,15 +18,15 @@ class PromptsTest {
     )
 
     @Test fun renderReplacesPlaceholders() {
-        assertEquals("你好 Lin, HSK 4 / 4\n", Prompts.render("你好 {{name}}, HSK {{ level }} / {{level}}", mapOf("name" to "Lin", "level" to "4")))
+        assertEquals("你好 Lin, HSK 4 / 4", Prompts.render("你好 {{name}}, HSK {{ level }} / {{level}}", mapOf("name" to "Lin", "level" to "4")))
     }
 
     @Test fun renderDoesNotReexpandValuesAndHandlesDollar() {
-        assertEquals("a {{b}} \$1\n", Prompts.render("a {{x}} {{y}}", mapOf("x" to "{{b}}", "y" to "\$1")))
+        assertEquals("a {{b}} \$1", Prompts.render("a {{x}} {{y}}", mapOf("x" to "{{b}}", "y" to "\$1")))
     }
 
     @Test fun renderStripsHtmlComments() {
-        assertEquals("body x\n", Prompts.render("<!-- doc: {{v}} is the value -->\nbody {{v}}", mapOf("v" to "x")))
+        assertEquals("body x", Prompts.render("<!-- doc: {{v}} is the value -->\nbody {{v}}", mapOf("v" to "x")))
     }
 
     @Test(expected = IllegalArgumentException::class)

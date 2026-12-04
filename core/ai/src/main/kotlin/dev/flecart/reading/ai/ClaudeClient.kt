@@ -38,7 +38,7 @@ class ClaudeClient(
             val request = try {
                 buildRequest(system, messages, maxTokens)
             } catch (e: IllegalArgumentException) {
-                return@withContext Result.failure(AiException("Invalid base URL: ${config.baseUrl}", cause = e))
+                return@withContext Result.failure(AiException("Invalid base URL or API key: ${e.message}", cause = e))
             }
             val (code, body) = try {
                 http.newCall(request).await()
@@ -61,7 +61,7 @@ class ClaudeClient(
         val request = try {
             buildRequest("", listOf(ChatMessage(ChatRole.USER, "ping")), 1)
         } catch (e: IllegalArgumentException) {
-            return@withContext ProbeResult.Unreachable("Invalid base URL: ${config.baseUrl}")
+            return@withContext ProbeResult.Unreachable("Invalid base URL or API key: ${e.message}")
         }
         val probeHttp = http.newBuilder()
             .connectTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
@@ -181,7 +181,8 @@ object Prompts {
 
     /**
      * Replaces every `{{name}}` with `vars[name]` in a single pass (values are not re-expanded).
-     * HTML comments (used to document placeholders at the top of each template) are stripped first.
+     * HTML comments (used to document placeholders at the top of each template) are stripped first,
+     * together with the line break that follows them; no other whitespace is changed.
      * Throws [IllegalArgumentException] if any `{{...}}` in the template is left unreplaced.
      */
     fun render(template: String, vars: Map<String, String>): String {
@@ -191,6 +192,6 @@ object Prompts {
             .map { it.value }
             .toSet()
         require(unresolved.isEmpty()) { "Unreplaced placeholders in prompt: ${unresolved.joinToString()}" }
-        return PLACEHOLDER.replace(body) { m -> vars.getValue(m.groupValues[1]) }.trim() + "\n"
+        return PLACEHOLDER.replace(body) { m -> vars.getValue(m.groupValues[1]) }
     }
 }

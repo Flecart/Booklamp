@@ -37,5 +37,5 @@ Only when a skill level actually changes in this message, put a fenced json bloc
 ```json
 {"skill_updates":[{"id":"aspect","level":3,"evidence":"Used 过 correctly unprompted in 我看过那本书"}]}
 ```
-- `id` is one of the subskill ids above, `level` is the new level 0–5, `evidence` is one short sentence.
+- `id` must be copied exactly from the `id` field of the skill map JSON above (if the map is empty, use the subskill ids listed in the rules), `level` is the new level 0–5, `evidence` is one short sentence.
 - Never output this block when no level changed. Never put anything after it. The app removes it before showing your message.

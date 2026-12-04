@@ -66,6 +66,12 @@ class TutorProtocolTest {
         assertEquals(text, TutorProtocol.parse(text).visibleText)
     }
 
+    @Test fun defaultSkillIdsAreListedInTutorCore() {
+        val core = Prompts.load(TutorProtocol.TUTOR_CORE)
+        assertEquals(8, TutorProtocol.DEFAULT_SKILL_MAP.skills.size)
+        TutorProtocol.DEFAULT_SKILL_MAP.skills.forEach { assertTrue(it.id, core.contains("[${it.id}]")) }
+    }
+
     @Test fun systemPromptHelpersRenderAllTemplates() {
         val chapter = TutorProtocol.chapterTalkSystem("4", "第一章 少年", "林动站在山上。", "恐怕 (kǒngpà)", "{\"skills\":[]}")
         assertTrue(chapter.contains("HSK 4"))

@@ -1,6 +1,7 @@
 package dev.flecart.reading.ai
 
 import dev.flecart.reading.model.Rating
+import dev.flecart.reading.model.SkillMap
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -74,6 +75,20 @@ object TutorProtocol {
         val sentence = this["final_sentence"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
         return UseItResult(rating, sentence)
     }
+
+    /** Initial skill map; ids match the subskill list in prompts/tutor_core.md. */
+    val DEFAULT_SKILL_MAP = SkillMap(
+        listOf(
+            SkillMap.Skill("vocab", "Book vocabulary 词汇", 0),
+            SkillMap.Skill("aspect", "Aspect 了/过/着", 0),
+            SkillMap.Skill("complements", "Complements 补语", 0),
+            SkillMap.Skill("ba_bei", "把 / 被", 0),
+            SkillMap.Skill("de_measure", "的/得/地 + measure words", 0),
+            SkillMap.Skill("connectives", "Connectives 关联词", 0),
+            SkillMap.Skill("register", "网文 register / 成语", 0),
+            SkillMap.Skill("comprehension", "Reading comprehension 阅读", 0),
+        ),
+    )
 
     /** Names of the prompt templates in resources/prompts. */
     const val TUTOR_CORE = "tutor_core"
