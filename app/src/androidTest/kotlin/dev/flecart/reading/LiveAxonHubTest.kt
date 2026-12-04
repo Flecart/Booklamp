@@ -64,5 +64,21 @@ class LiveAxonHubTest {
         // unsaved-config probe with a wrong key -> AUTH_FAILED
         val bad = graph.ai.status(config.copy(apiKey = "ah-wrong"))
         assertEquals(bad.toString(), dev.flecart.reading.data.repo.NetworkHint.AUTH_FAILED, bad.hint)
+        clearSavedSettings()
+    }
+
+    /** The phone's real path: hostname resolved by SplitDns via vpn-dns (10.8.0.1), HTTPS to Caddy with the bundled CA. */
+    @Test
+    fun phonePathSplitDnsHttps() = runBlocking {
+        assumeTrue("no axonhubKey instrumentation arg", key.isNotBlank())
+        val graph = dev.flecart.reading.data.DataModule.create(InstrumentationRegistry.getInstrumentation().targetContext)
+        val status = graph.ai.status(AiConfig("https://axon.home.arpa/anthropic", key))
+        assertEquals(status.toString(), dev.flecart.reading.data.repo.NetworkHint.OK, status.hint)
+    }
+
+    private fun clearSavedSettings() {
+        InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences(dev.flecart.reading.data.repo.AiSettingsRepositoryImpl.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
     }
 }

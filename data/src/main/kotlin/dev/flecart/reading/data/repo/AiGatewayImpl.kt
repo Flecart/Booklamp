@@ -65,7 +65,12 @@ class AiGatewayImpl(
         /** Production gateway backed by [ClaudeClient]; one client per distinct config, sharing an OkHttpClient. */
         fun create(context: Context, settings: AiSettingsRepository): AiGatewayImpl {
             val app = context.applicationContext
-            val http = OkHttpClient()
+            // *.home.arpa is resolved via croco's vpn-dns (10.8.0.1) over WireGuard; other names via the phone's DNS.
+            // Generous read timeout: tutor replies can take a while to generate.
+            val http = OkHttpClient.Builder()
+                .dns(dev.flecart.reading.ai.SplitDns())
+                .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
             var cached: Pair<AiConfig, AiBackend>? = null
             val factory: (AiConfig) -> AiBackend = { config ->
                 synchronized(http) {

@@ -38,7 +38,7 @@ interface DictionaryRepository {
     suspend fun lookup(word: String): List<DictEntry>
     /** Wave 3: batch lookup (one query), keyed by the requested word; words with no entry are absent. */
     suspend fun lookupMany(words: Collection<String>): Map<String, List<DictEntry>>
-    /** Wave 3: random sample of headwords at an HSK 3.0 level (1..7), for the placement check. Deterministic for a given seed. */
+    /** Wave 3: random sample of headwords at an HSK 3.0 level (1..7; 7 = the combined 7-9 band, as stored in cedict.db), for the placement check. Deterministic for a given seed. */
     suspend fun sampleByHsk(level: Int, count: Int, seed: Long): List<DictEntry>
 }
 

@@ -34,6 +34,13 @@ class FakeAppGraph : AppGraph {
     private var nextId = 1L
 
     /** Convenience: add a book with chapters; returns its id. */
+    /** Typed test knobs (also reachable via the repo objects for older tests). */
+    var streak = 0
+    var lastProbedConfig: AiConfig? = null
+    val savedSessions = mutableListOf<Pair<String, List<ChatMessage>>>()
+    val useItCalls = mutableListOf<UseItCall>()
+    data class UseItCall(val word: String, val rating: Rating, val sentence: String, val aiFeedback: String?)
+
     /** Recorded calls, for assertions. */
     val lookups = mutableListOf<Triple<String, String?, Long?>>()
     val encounters = mutableListOf<Collection<String>>()
@@ -80,7 +87,7 @@ class FakeAppGraph : AppGraph {
         override fun knownCount(): Flow<Int> = wordStatus.map { m -> m.values.count { it == WordStatus.KNOWN } }
         override suspend fun markHskLevelsKnown(maxLevel: Int): Int {
             val levels = dict.values.flatten().associate { it.simplified to (it.hskLevel ?: hskOf[it.simplified]) } + hskOf
-            val targets = levels.filter { (w, l) -> l != null && l <= maxLevel && w !in wordStatus.value }.keys
+            val targets = levels.filter { (w, l) -> l != null && l <= maxLevel && (wordStatus.value[w] ?: WordStatus.NEW) == WordStatus.NEW }.keys
             wordStatus.value = wordStatus.value + targets.associateWith { WordStatus.KNOWN }
             return targets.size
         }
@@ -114,15 +121,18 @@ class FakeAppGraph : AppGraph {
             return updated
         }
         override suspend fun useItCandidates(limit: Int) = cardList.value.filter { it.srs.stability >= 7 }.map { it.word }.distinct().take(limit)
-        /** Oldest first, starting at (UTC) midnights, like the real repository. */
+        /** Oldest first, one entry per day (UTC midnights; the real repository uses local midnights). */
         override suspend fun reviewsPerDay(days: Int, nowMillis: Long): List<Pair<Long, Int>> {
             val today = nowMillis - nowMillis % 86_400_000L
             return List(days) { i -> val back = days - 1 - i; (today - back * 86_400_000L) to back % 3 }
         }
-        var streak = 0
-        override suspend fun reviewStreak(nowMillis: Long) = streak
+        @Suppress("unused") var streak: Int
+            get() = this@FakeAppGraph.streak
+            set(v) { this@FakeAppGraph.streak = v }
+        override suspend fun reviewStreak(nowMillis: Long) = this@FakeAppGraph.streak
         override suspend fun recordUseIt(word: String, rating: Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card? {
             useIts += word to rating
+            useItCalls += UseItCall(word, rating, sentence, aiFeedback)
             val c = cardList.value.firstOrNull { it.word == word && it.type == CardType.MEANING_TO_WORD } ?: return null
             return review(c.id, rating, nowMillis, sentence, aiFeedback)
         }
@@ -134,15 +144,18 @@ class FakeAppGraph : AppGraph {
     }
 
     override val ai = object : AiGateway {
-        var lastProbedConfig: AiConfig? = null
-        override suspend fun status(config: AiConfig?) = aiStatus.also { lastProbedConfig = config }
+        @Suppress("unused") val lastProbedConfig: AiConfig? get() = this@FakeAppGraph.lastProbedConfig
+        override suspend fun status(config: AiConfig?) = aiStatus.also { this@FakeAppGraph.lastProbedConfig = config }
         override suspend fun complete(system: String, messages: List<ChatMessage>) = aiReply(system, messages)
     }
 
     override val tutor = object : TutorRepository {
         override suspend fun skillMap() = skill
         override suspend fun saveSkillMap(map: SkillMap) { skill = map }
-        override suspend fun saveSession(mode: String, bookId: Long?, chapterIndex: Int?, transcript: List<ChatMessage>) = nextId++
+        override suspend fun saveSession(mode: String, bookId: Long?, chapterIndex: Int?, transcript: List<ChatMessage>): Long {
+            savedSessions += mode to transcript
+            return nextId++
+        }
     }
 
     var exported = 0

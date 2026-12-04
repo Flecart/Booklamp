@@ -40,10 +40,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val graph = (application as ReadingApp).graph
         // Only on a fresh launch: after rotation/recreation the same intent must not import the book again.
-        val openUri: Uri? = if (savedInstanceState == null) intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data else null
+        val freshLaunch = savedInstanceState == null
+        val openUri: Uri? = if (freshLaunch) intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data else null
         setContent {
             ShudengTheme {
-                CompositionLocalProvider(LocalAppGraph provides graph) { AppNav(openUri) }
+                CompositionLocalProvider(LocalAppGraph provides graph) { AppNav(openUri, freshLaunch) }
             }
         }
     }
@@ -52,21 +53,22 @@ class MainActivity : ComponentActivity() {
 private val tabs = listOf("library" to "书架", "review" to "复习", "stats" to "统计", "settings" to "设置")
 
 @Composable
-fun AppNav(openUri: Uri? = null) {
+fun AppNav(openUri: Uri? = null, freshLaunch: Boolean = true) {
     val nav = rememberNavController()
     val graph = LocalAppGraph.current
     val context = LocalContext.current
     // "Open with 书灯" on an .epub file: import it, then jump to the reader.
     // First launch: calibrate known words before the reader paints everything as "new".
+    // Only on a fresh launch: after recreation the restored back stack already has the right screen.
     LaunchedEffect(Unit) {
-        if (openUri == null && !PlacementState.isDone(context)) nav.navigate("placement")
+        if (freshLaunch && openUri == null && !PlacementState.isDone(context)) nav.navigate("placement")
     }
     LaunchedEffect(openUri) {
         if (openUri == null) return@LaunchedEffect
         // Import in the app-lifetime scope so leaving/recomposing cannot cancel it half-way.
         val job = graph.appScope.async {
             context.contentResolver.openInputStream(openUri)!!.use {
-                graph.library.importEpub(it, openUri.lastPathSegment ?: "book.epub")
+                graph.library.importEpub(it, displayName(context, openUri))
             }
         }
         try {
@@ -115,3 +117,11 @@ fun AppNav(openUri: Uri? = null) {
         }
     }
 }
+
+/** Human file name for a content:// URI (OpenableColumns.DISPLAY_NAME), falling back to the last path segment. */
+private fun displayName(context: android.content.Context, uri: Uri): String =
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "book.epub"
