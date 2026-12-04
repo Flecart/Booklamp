@@ -15,7 +15,7 @@ class FsrsTest {
     private val t0 = 1_767_601_800_000L // 2026-01-05T08:30Z
 
     private fun relClose(expected: Double, actual: Double, tol: Double = 1e-4) =
-        abs(expected - actual) <= tol * max(1.0, abs(expected))
+        abs(expected - actual) <= tol * abs(expected)
 
     /** Vectors generated with py-fsrs 5.1.3, see src/test/python/gen_vectors.py. */
     @Test

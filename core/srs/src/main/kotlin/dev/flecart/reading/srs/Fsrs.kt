@@ -222,10 +222,10 @@ class Fsrs(
             1.01925, 1.9395, 0.11, 0.29605, 2.2698, 0.2315, 2.9898, 0.51655, 0.6621,
         )
 
-        const val DECAY = -0.5
+        private const val DECAY = -0.5
 
         /** 0.9^(1/DECAY) - 1 = 19/81, so that R(t = S) = 0.9. */
-        val FACTOR: Double = 0.9.pow(1 / DECAY) - 1
+        private val FACTOR: Double = 0.9.pow(1 / DECAY) - 1
 
         private const val DAY_MS = 86_400_000L
         private val LEARNING_STEPS_MS = longArrayOf(60_000L, 600_000L)
