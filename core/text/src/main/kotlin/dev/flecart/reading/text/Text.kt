@@ -187,7 +187,12 @@ object PreReading {
             counts[t.text] = (counts[t.text] ?: 0) + 1
         }
         return counts.entries
-            .mapIndexed { order, (w, c) -> Triple(w, c * weight(lexicon.frequencyRank(w)), order) }
+            // Single characters are usually function words, name fragments or parts of unsegmented
+            // compounds: pre-teaching them is low value, so they rank well below real multi-char words.
+            .mapIndexed { order, (w, c) ->
+                val singleChar = w.codePointCount(0, w.length) == 1
+                Triple(w, c * weight(lexicon.frequencyRank(w)) * (if (singleChar) 0.1 else 1.0), order)
+            }
             .sortedWith(compareByDescending<Triple<String, Double, Int>> { it.second }.thenBy { it.third })
             .take(limit)
             .map { it.first }

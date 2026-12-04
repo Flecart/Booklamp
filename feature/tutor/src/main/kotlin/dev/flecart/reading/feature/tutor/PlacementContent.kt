@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -112,6 +113,8 @@ internal fun PlacementContent(graph: AppGraph, onDone: (Int) -> Unit) {
                     CircularProgressIndicator()
                 }
                 is PlacementPhase.Applied -> {
+                    // The words are already marked: don't ask again even if the user leaves without "Continue".
+                    LaunchedEffect(p) { PlacementState.setDone(context) }
                     Text(PlacementText.TITLE, style = MaterialTheme.typography.headlineSmall)
                     Text(PlacementText.applied(p.count, p.level), Modifier.testTag(PlacementTags.APPLIED_TEXT),
                         style = MaterialTheme.typography.bodyLarge)

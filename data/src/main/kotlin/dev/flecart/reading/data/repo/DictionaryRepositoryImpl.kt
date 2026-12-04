@@ -113,7 +113,8 @@ class DictionaryRepositoryImpl(private val openDatabase: () -> SQLiteDatabase) :
         internal const val MAX_PARAMS = 500
         private const val COLUMNS = "traditional, simplified, pinyin_marked, pinyin_numbered, definitions, hsk_level, freq_rank"
         /** Most frequent reading first, unranked last, then file order. */
-        private const val ORDER = "freq_rank IS NULL, freq_rank, id"
+        // Proper-noun readings (capitalised CEDICT pinyin, e.g. "Yu2" surname) sort after common readings of the same headword.
+        private const val ORDER = "freq_rank IS NULL, freq_rank, (substr(pinyin_numbered, 1, 1) BETWEEN 'A' AND 'Z'), id"
 
         private fun android.database.Cursor.toEntry() = DictEntry(
             traditional = getString(0),
