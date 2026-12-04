@@ -5,6 +5,7 @@ Sources (downloaded into tools/cache/, see tools/DICT_SOURCES.md):
   * CC-CEDICT                         -> entries, pinyin, definitions   (CC BY-SA 4.0)
   * drkameleon/complete-hsk-vocabulary -> HSK 3.0 levels                (MIT)
   * fxsjy/jieba dict.txt               -> word-frequency counts -> rank (MIT)
+  * pwxcoo/chinese-xinhua idiom.json   -> chengyu missing from CC-CEDICT (MIT)
 
 Usage (from the repo root):
   tools/.venv/bin/python tools/build_dict.py
@@ -32,6 +33,7 @@ DEFAULT_OUT = os.path.join(ROOT, "data", "src", "main", "assets", "cedict.db")
 CEDICT_URL = "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz"
 HSK_URL = "https://raw.githubusercontent.com/drkameleon/complete-hsk-vocabulary/main/complete.json"
 JIEBA_URL = "https://raw.githubusercontent.com/fxsjy/jieba/master/jieba/dict.txt"
+IDIOM_URL = "https://raw.githubusercontent.com/pwxcoo/chinese-xinhua/master/data/idiom.json"
 
 SOURCES = {
     "source": "CC-CEDICT (MDBG) " + CEDICT_URL,
@@ -40,6 +42,8 @@ SOURCES = {
     "license_hsk": "MIT",
     "source_freq": "fxsjy/jieba dict.txt word counts " + JIEBA_URL,
     "license_freq": "MIT",
+    "source_idiom": "pwxcoo/chinese-xinhua idiom.json (chengyu not in CC-CEDICT) " + IDIOM_URL,
+    "license_idiom": "MIT, Copyright (c) 2018 PWXCOO",
 }
 
 # ---------------------------------------------------------------------------
@@ -92,6 +96,25 @@ def numbered_to_marked(numbered: str) -> str:
     return _SYLLABLE_RE.sub(repl, numbered)
 
 
+_UNMARK = {m: (base, tone + 1) for base, marks in _MARKS.items() if base in "aeiouü" for tone, m in enumerate(marks)}
+_MARKED_SYLLABLE_RE = re.compile("[a-zü" + "".join(_UNMARK) + "]+")
+
+
+def marked_syllable_to_numbered(syllable: str) -> str | None:
+    """'nǚ' -> 'nu:3', 'ma' -> 'ma5' (CEDICT style). None unless it is lower-case letters with at most one tone mark."""
+    if not _MARKED_SYLLABLE_RE.fullmatch(syllable):
+        return None
+    tone = 5
+    letters = []
+    for ch in syllable:
+        if ch in _UNMARK:
+            if tone != 5:
+                return None
+            ch, tone = _UNMARK[ch]
+        letters.append(ch)
+    return "".join(letters).replace("ü", "u:") + str(tone)
+
+
 # ---------------------------------------------------------------------------
 # CC-CEDICT parsing
 # ---------------------------------------------------------------------------
@@ -126,6 +149,66 @@ def parse_cedict(lines: Iterable[str]) -> Iterator[CedictEntry]:
         e = parse_cedict_line(line)
         if e is not None:
             yield e
+
+
+# ---------------------------------------------------------------------------
+# Chengyu (chinese-xinhua idiom.json)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Idiom:
+    word: str
+    pinyin: str  # numbered, CEDICT style: "bu4 yuan3 wan4 li3"; clause breaks as " , "
+    explanation: str
+
+
+IDIOM_PREFIX = "成语: "
+
+
+def _is_han(ch: str) -> bool:
+    return "\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf"
+
+
+def parse_idiom(item: object) -> Idiom | None:
+    """One idiom.json item -> Idiom, or None if malformed. The word must be Han characters, optionally split
+    into clauses by '，', and the tone-marked pinyin must have exactly one syllable per character."""
+    if not isinstance(item, dict):
+        return None
+    word, pinyin, explanation = item.get("word"), item.get("pinyin"), item.get("explanation")
+    if not (isinstance(word, str) and isinstance(pinyin, str) and isinstance(explanation, str)):
+        return None
+    # split() also removes \u001f, the definitions separator.
+    word, explanation = word.strip(), " ".join(explanation.split())
+    if not word or not explanation or not all(_is_han(c) or c == "，" for c in word):
+        return None
+    # Source quirks: IPA ɡ for g, ideographic spaces, full-width or ASCII commas between clauses.
+    tokens = re.sub("[，,]", " , ", pinyin.replace("ɡ", "g").replace("\u3000", " ")).lower().split()
+    if len(tokens) != len(word):
+        return None
+    numbered = []
+    for ch, tok in zip(word, tokens):
+        if (ch == "，") != (tok == ","):
+            return None
+        if ch == "，":
+            numbered.append(",")
+            continue
+        syllable = marked_syllable_to_numbered(tok)
+        if syllable is None:
+            return None
+        numbered.append(syllable)
+    return Idiom(word, " ".join(numbered), explanation)
+
+
+def load_idioms(path: str) -> list[Idiom]:
+    """Well-formed idioms from idiom.json, first occurrence of each word only."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    out: dict[str, Idiom] = {}
+    for item in data:
+        idiom = parse_idiom(item)
+        if idiom is not None and idiom.word not in out:
+            out[idiom.word] = idiom
+    return list(out.values())
 
 
 # ---------------------------------------------------------------------------
@@ -205,11 +288,18 @@ CREATE INDEX idx_entries_traditional ON entries(traditional);
 """
 
 
-def build(out_path: str, cedict_path: str, hsk_path: str, jieba_path: str) -> int:
+def build(out_path: str, cedict_path: str, hsk_path: str, jieba_path: str, idiom_path: str) -> int:
+    """Writes the db and returns its entry count: CC-CEDICT rows, then idioms whose word is not a CEDICT
+    headword (simplified = traditional = word, since the source has no traditional form)."""
     hsk = load_hsk(hsk_path)
     ranks = load_jieba_ranks(jieba_path)
     with gzip.open(cedict_path, "rt", encoding="utf-8") as f:
         entries = list(parse_cedict(f))
+    headwords = {e.simplified for e in entries} | {e.traditional for e in entries}
+    # Every idiom syllable must be one CC-CEDICT uses: drops the source's typos such as 'tóon' or 'búi'.
+    syllables = {s[:-1].lower() for e in entries for s in e.pinyin.split() if s[-1:].isdigit()}
+    idioms = [i for i in load_idioms(idiom_path)
+              if i.word not in headwords and all(s == "," or s[:-1] in syllables for s in i.pinyin.split())]
 
     # HSK level goes to the reading(s) matching the HSK pinyin; if no reading matches, to all readings.
     matched: set[str] = set()
@@ -241,15 +331,25 @@ def build(out_path: str, cedict_path: str, hsk_path: str, jieba_path: str) -> in
             for e in entries
         ),
     )
+    con.executemany(
+        "INSERT INTO entries(traditional, simplified, pinyin_numbered, pinyin_marked, definitions, hsk_level, freq_rank)"
+        " VALUES (?,?,?,?,?,NULL,?)",
+        (
+            (i.word, i.word, i.pinyin, numbered_to_marked(i.pinyin), IDIOM_PREFIX + i.explanation, ranks.get(i.word))
+            for i in idioms
+        ),
+    )
+    total = len(entries) + len(idioms)
     meta = dict(SOURCES)
     meta["built_at"] = _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat()
-    meta["entries"] = str(len(entries))
+    meta["entries"] = str(total)
+    meta["entries_idiom"] = str(len(idioms))
     con.executemany("INSERT INTO meta(key, value) VALUES (?,?)", meta.items())
     con.commit()
     con.execute("VACUUM")
     con.close()
     os.replace(tmp, out_path)
-    return len(entries)
+    return total
 
 
 def export_lexicon_tsv(db_path: str, tsv_path: str, limit: int, with_hsk: bool = False) -> int:
@@ -310,7 +410,8 @@ def main(argv: list[str] | None = None) -> int:
         cedict = fetch(CEDICT_URL, "cedict.txt.gz")
         hsk = fetch(HSK_URL, "complete-hsk.json")
         jieba = fetch(JIEBA_URL, "jieba_dict.txt")
-        n = build(args.out, cedict, hsk, jieba)
+        idioms = fetch(IDIOM_URL, "xinhua_idiom.json")
+        n = build(args.out, cedict, hsk, jieba, idioms)
         print(f"entries: {n}")
         print(f"file: {args.out} ({os.path.getsize(args.out) / 1e6:.1f} MB, {os.path.getsize(args.out)} bytes)")
     if args.export_lexicon_tsv:
