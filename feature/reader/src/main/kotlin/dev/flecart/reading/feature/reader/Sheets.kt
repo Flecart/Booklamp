@@ -10,12 +10,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -23,20 +30,25 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
@@ -44,22 +56,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.flecart.reading.ai.TutorProtocol
-import dev.flecart.reading.data.repo.AiStatus
 import dev.flecart.reading.data.repo.AppGraph
-import dev.flecart.reading.data.repo.NetworkHint
 import dev.flecart.reading.feature.settings.AiStatusBanner
-import dev.flecart.reading.model.ChatMessage
+import dev.flecart.reading.model.BookTerm
 import dev.flecart.reading.model.ChatRole
 import dev.flecart.reading.model.DictEntry
 import dev.flecart.reading.model.WordStatus
+import dev.flecart.reading.text.BookLexicon
 import dev.flecart.reading.ui.Brand
 import dev.flecart.reading.ui.Speech
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,16 +78,21 @@ internal fun WordSheet(
     graph: AppGraph,
     bookId: Long,
     selection: WordSelection,
+    /** The book's term for the word (name, idiom…), if any. */
+    term: BookTerm?,
     status: WordStatus,
     speech: Speech,
     write: (suspend () -> Unit) -> Unit,
+    onAskAi: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Names are not vocabulary: no lookup record, no status, no review actions.
+    val isName = term?.isName == true
     val entries by produceState<List<DictEntry>?>(null, selection) {
         value = runCatching { graph.dictionary.lookup(selection.word) }.getOrDefault(emptyList())
     }
     LaunchedEffect(selection) {
-        runCatching { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
+        if (!isName) runCatching { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
     }
     // Writes go to the app scope (via [write]) so they finish even if the reader closes right after.
     fun act(block: suspend () -> Unit) {
@@ -101,20 +117,31 @@ internal fun WordSheet(
                     Icon(Icons.Filled.PlayArrow, contentDescription = "Play audio 发音")
                 }
                 Spacer(Modifier.weight(1f))
+                term?.let {
+                    SuggestionChip(onClick = {}, label = { Text(termKindLabel(it.kind)) }, modifier = Modifier.testTag(ReaderTags.WORD_TERM_KIND))
+                }
                 list?.mapNotNull { it.hskLevel }?.minOrNull()?.let { level ->
                     SuggestionChip(onClick = {}, label = { Text("HSK $level") })
                 }
             }
-            list?.map { it.pinyin }?.distinct()?.takeIf { it.isNotEmpty() }?.let {
-                Text(it.joinToString(" · "), style = MaterialTheme.typography.titleMedium, color = Brand.Seal)
+            val pinyin = list?.map { it.pinyin }?.distinct()?.takeIf { it.isNotEmpty() } ?: listOfNotNull(term?.pinyin)
+            if (pinyin.isNotEmpty()) {
+                Text(pinyin.joinToString(" · "), style = MaterialTheme.typography.titleMedium, color = Brand.Seal)
             }
-            Spacer(Modifier.height(4.dp))
-            Text(statusLabel(status), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!isName) {
+                Spacer(Modifier.height(4.dp))
+                Text(statusLabel(status), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(Modifier.height(12.dp))
 
             Column(Modifier.testTag(ReaderTags.WORD_DEFS)) {
                 when {
                     list == null -> CircularProgressIndicator(Modifier.size(24.dp))
+                    list.isEmpty() && term != null -> Text(
+                        term.gloss ?: "No gloss yet. 还没有释义。",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (term.gloss == null) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                    )
                     list.isEmpty() -> Text("No dictionary entry. 词典里没有这个词。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else -> {
                         val multi = list.map { it.pinyin }.distinct().size > 1
@@ -145,20 +172,26 @@ internal fun WordSheet(
             )
 
             Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = { act { graph.cards.addCardsForWord(selection.word, selection.sentence, bookId, selection.chapterIndex) } },
-                modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ADD),
-            ) { Text("Add to review 加入复习") }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { act { graph.words.setStatus(selection.word, WordStatus.KNOWN) } },
-                    modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_KNOWN),
-                ) { Text("Known 认识") }
-                OutlinedButton(
-                    onClick = { act { graph.words.setStatus(selection.word, WordStatus.IGNORED) } },
-                    modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_IGNORE),
-                ) { Text("Ignore 忽略") }
+            if (!isName) {
+                Button(
+                    onClick = { act { graph.cards.addCardsForWord(selection.word, selection.sentence, bookId, selection.chapterIndex) } },
+                    modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ADD),
+                ) { Text("Add to review 加入复习") }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { act { graph.words.setStatus(selection.word, WordStatus.KNOWN) } },
+                        modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_KNOWN),
+                    ) { Text("Known 认识") }
+                    OutlinedButton(
+                        onClick = { act { graph.words.setStatus(selection.word, WordStatus.IGNORED) } },
+                        modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_IGNORE),
+                    ) { Text("Ignore 忽略") }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            FilledTonalButton(onClick = onAskAi, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ASK_AI)) {
+                Text("Ask AI 问AI")
             }
         }
     }
@@ -182,82 +215,131 @@ private fun statusLabel(s: WordStatus) = when (s) {
     WordStatus.IGNORED -> "Ignored 已忽略"
 }
 
-private sealed interface ExplainState {
-    data object Idle : ExplainState
-    data object Loading : ExplainState
-    data class Unavailable(val status: AiStatus) : ExplainState
-    data class Reply(val text: String) : ExplainState
-    data class Failed(val message: String) : ExplainState
-}
-
+/**
+ * Explain-sentence chat: the explanation streams in, then the learner can follow up by typing or with
+ * the quick chips. A [SentenceSelection.question] is sent right away; otherwise the chat starts on the
+ * "Explain" button. [lexicon] tells names and new words apart for the prompt.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, onDismiss: () -> Unit) {
+internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, lexicon: BookLexicon, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var state by remember(selection) { mutableStateOf<ExplainState>(ExplainState.Idle) }
-
-    fun explain() {
-        state = ExplainState.Loading
-        scope.launch {
-            state = try {
-                val status = graph.ai.status()
-                if (status.hint != NetworkHint.OK) {
-                    ExplainState.Unavailable(status)
-                } else {
-                    val system = TutorProtocol.explainSentenceSystem(selection.sentence, selection.paragraph)
-                    graph.ai.complete(system, listOf(ChatMessage(ChatRole.USER, "请解释这句话"))) {
-                        state = ExplainState.Reply(TutorProtocol.streamingText(it))
-                    }.fold(
-                        onSuccess = { ExplainState.Reply(TutorProtocol.parse(it).visibleText) },
-                        onFailure = { ExplainState.Failed(it.message ?: it::class.java.simpleName) },
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ExplainState.Failed(e.message ?: e::class.java.simpleName)
-            }
+    val chat = remember {
+        ExplainChat(graph, scope, first = selection.question ?: EXPLAIN_START) {
+            val words = sentenceWords(selection.words, graph.words.statuses().first(), lexicon)
+            TutorProtocol.explainChatSystem(selection.sentence, selection.paragraph, words.new, words.learning, words.names)
         }
     }
+    LaunchedEffect(chat) { if (selection.question != null) chat.start() }
+    val ui by chat.ui.collectAsState()
+    val scroll = rememberScrollState()
+    // Keep the newest text in view while a reply streams in.
+    val streaming = ui.streamed != null
+    LaunchedEffect(scroll.maxValue, streaming) { if (streaming) scroll.scrollTo(scroll.maxValue) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 24.dp)
-                .testTag(ReaderTags.SENTENCE_SHEET),
-        ) {
-            Text("Sentence 句子", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Text(selection.sentence, style = MaterialTheme.typography.titleLarge.copy(lineHeight = 34.sp))
-            Spacer(Modifier.height(16.dp))
-            when (val s = state) {
-                ExplainState.Idle -> Button(onClick = ::explain, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.EXPLAIN)) {
-                    Text("Explain sentence (AI) 解释这句话")
+        Column(Modifier.fillMaxWidth().imePadding()) {
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 16.dp)
+                    .testTag(ReaderTags.SENTENCE_SHEET),
+            ) {
+                Text("Sentence 句子", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Text(selection.sentence, style = MaterialTheme.typography.titleLarge.copy(lineHeight = 34.sp))
+                Spacer(Modifier.height(16.dp))
+                if (!ui.started) {
+                    Button(onClick = chat::start, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.EXPLAIN)) {
+                        Text("Explain sentence (AI) 解释这句话")
+                    }
                 }
-                ExplainState.Loading -> Row(
-                    Modifier.fillMaxWidth().padding(vertical = 16.dp).testTag(ReaderTags.EXPLAIN_LOADING),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(Modifier.size(24.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("老师在想… Asking the tutor", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (ui.checking) Thinking()
+                ui.unavailable?.let { status ->
+                    Box(Modifier.fillMaxWidth().testTag(ReaderTags.AI_BANNER)) { AiStatusBanner(status, onRetry = chat::start) }
                 }
-                is ExplainState.Unavailable -> Box(Modifier.fillMaxWidth().testTag(ReaderTags.AI_BANNER)) {
-                    AiStatusBanner(s.status, onRetry = ::explain)
+                ui.transcript.forEachIndexed { i, m ->
+                    if (i == 0 && m.text == EXPLAIN_START) return@forEachIndexed
+                    if (m.role == ChatRole.USER) UserTurn(m.text) else ReplyText(m.text, ReaderTags.EXPLAIN_REPLY)
                 }
-                is ExplainState.Reply -> Text(
-                    s.text,
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 28.sp),
-                    modifier = Modifier.heightIn(min = 24.dp).testTag(ReaderTags.EXPLAIN_REPLY),
-                )
-                is ExplainState.Failed -> Column(Modifier.testTag(ReaderTags.EXPLAIN_ERROR)) {
-                    Text("Could not get an explanation: ${s.message}", color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = ::explain) { Text("Retry 重试") }
+                ui.streamed?.let { if (it.isEmpty()) Thinking() else ReplyText(it, ReaderTags.EXPLAIN_STREAMING) }
+                ui.error?.let { message ->
+                    Column(Modifier.testTag(ReaderTags.EXPLAIN_ERROR)) {
+                        Text("Could not get an explanation: $message", color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = chat::retry) { Text("Retry 重试") }
+                    }
                 }
             }
+            if (ui.transcript.isNotEmpty()) FollowUpBar(enabled = ui.canSend, onSend = chat::send)
         }
+    }
+}
+
+@Composable
+private fun Thinking() {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 16.dp).testTag(ReaderTags.EXPLAIN_LOADING),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(Modifier.size(24.dp))
+        Spacer(Modifier.width(12.dp))
+        Text("老师在想… Asking the tutor", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ReplyText(text: String, tag: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 28.sp),
+        modifier = Modifier.padding(vertical = 8.dp).heightIn(min = 24.dp).testTag(tag),
+    )
+}
+
+@Composable
+private fun UserTurn(text: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.CenterEnd) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+        }
+    }
+}
+
+/** Quick follow-up chips and a text field, pinned under the conversation. */
+@Composable
+private fun FollowUpBar(enabled: Boolean, onSend: (String) -> Boolean) {
+    var text by rememberSaveable { mutableStateOf("") }
+    fun submit() { if (onSend(text)) text = "" }
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            QUICK_ASKS.forEachIndexed { i, q ->
+                SuggestionChip(
+                    onClick = { onSend(q.message) },
+                    enabled = enabled,
+                    label = { Text(q.label) },
+                    modifier = Modifier.testTag(ReaderTags.explainChip(i)),
+                )
+            }
+        }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            placeholder = { Text("Ask a follow-up 追问…") },
+            maxLines = 4,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (enabled) submit() }),
+            trailingIcon = {
+                IconButton(onClick = ::submit, enabled = enabled && text.isNotBlank(), modifier = Modifier.testTag(ReaderTags.EXPLAIN_SEND)) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send 发送")
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag(ReaderTags.EXPLAIN_INPUT),
+        )
     }
 }

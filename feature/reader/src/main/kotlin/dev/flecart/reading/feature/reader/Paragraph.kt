@@ -28,7 +28,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
-import dev.flecart.reading.model.Lexicon
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -47,6 +46,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.flecart.reading.model.Token
 import dev.flecart.reading.model.WordStatus
+import dev.flecart.reading.text.BookLexicon
 import dev.flecart.reading.ui.Brand
 
 /** Test hook: comma-separated words of a paragraph that currently carry a status tint, in order. */
@@ -71,15 +71,16 @@ internal fun displayStatus(word: String, statuses: Map<String, WordStatus>): Wor
 internal enum class Mark { NONE, NEW, LEARNING, UNLISTED }
 
 /**
- * NEW dictionary words get the NEW tint; a NEW token that is not a dictionary word (the segmenter's single-char
- * fallback, often part of a name) only gets a light dotted underline. A null [lexicon] (still loading) trusts tokens.
+ * NEW lexicon words (dictionary words and book idioms/terms) get the NEW tint; a NEW token that is not in the
+ * lexicon (the segmenter's single-char fallback, often part of an unknown name) only gets a light dotted
+ * underline. Book names are never marked.
  */
-internal fun markFor(t: Token, statuses: Map<String, WordStatus>, lexicon: Lexicon?): Mark {
-    if (!t.isWord) return Mark.NONE
+internal fun markFor(t: Token, statuses: Map<String, WordStatus>, lexicon: BookLexicon): Mark {
+    if (!t.isWord || lexicon.isName(t.text)) return Mark.NONE
     return when (displayStatus(t.text, statuses)) {
         WordStatus.LEARNING -> Mark.LEARNING
         WordStatus.KNOWN, WordStatus.IGNORED -> Mark.NONE
-        WordStatus.NEW -> if (lexicon == null || lexicon.contains(t.text)) Mark.NEW else Mark.UNLISTED
+        WordStatus.NEW -> if (lexicon.contains(t.text)) Mark.NEW else Mark.UNLISTED
     }
 }
 
@@ -103,7 +104,7 @@ internal fun ParagraphText(
     text: String,
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
-    lexicon: Lexicon?,
+    lexicon: BookLexicon,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
     onLongPress: (Token) -> Unit,
@@ -241,7 +242,7 @@ internal fun PinyinParagraph(
     index: Int,
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
-    lexicon: Lexicon?,
+    lexicon: BookLexicon,
     pinyin: Map<String, String>,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
