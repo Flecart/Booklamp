@@ -30,10 +30,6 @@ class ReviewScreenTest {
     private val now = 1_700_000_000_000L
     private val sentence = "她竟然坐在酒楼大堂。"
 
-    private class FakeSpeaker(override var available: Boolean = true) : Speaker {
-        val spoken = mutableListOf<String>()
-        override fun speak(text: String) { spoken += text }
-    }
 
     private fun card(id: Long, word: String, type: CardType, s: String? = sentence) =
         Card(id, word, type, s, 1L, 0, SrsState(dueMillis = 0))
@@ -111,6 +107,15 @@ class ReviewScreenTest {
         rule.onNodeWithText("Text-to-speech is unavailable", substring = true).assertIsDisplayed()
     }
 
+    @Test fun audio_ttsStartingUpIsTreatedAsAvailableThenFallsBack() {
+        val speaker = FakeSpeaker(available = null)
+        launch(card(1, "酒楼", CardType.AUDIO), speaker = speaker)
+        rule.onNodeWithText("Text-to-speech is unavailable", substring = true).assertDoesNotExist()
+        rule.runOnIdle { speaker.available.value = false }
+        waitForText("jiǔ lóu")
+        rule.onNodeWithText("Text-to-speech is unavailable", substring = true).assertIsDisplayed()
+    }
+
     @Test fun meaningToWord_showsDefinitionsAndChecksAnswer() {
         launch(card(1, "竟然", CardType.MEANING_TO_WORD))
         waitForText("unexpectedly")
@@ -121,9 +126,9 @@ class ReviewScreenTest {
         rule.onNodeWithText("✗ You wrote: 竟").assertIsDisplayed()
     }
 
-    @Test fun useIt_showsComingSoonAndSkips() {
+    @Test fun legacyUseItCard_isSkippableFallback() {
         val graph = launch(card(1, "竟然", CardType.USE_IT))
-        rule.onNodeWithText("coming soon", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("no longer used", substring = true).assertIsDisplayed()
         rule.onNodeWithTag(ReviewTags.SKIP).performClick()
         rule.onNodeWithTag(ReviewTags.EMPTY).assertIsDisplayed()
         assertEquals(0, graph.cardList.value.single().srs.reps)
