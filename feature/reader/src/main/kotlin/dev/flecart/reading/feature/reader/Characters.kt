@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -98,7 +99,9 @@ internal fun CharactersSheet(graph: AppGraph, bookId: Long, chapterIndex: Int?, 
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        LazyColumn(Modifier.fillMaxWidth().testTag(ReaderTags.CHARACTERS_SHEET), contentPadding = PaddingValues(bottom = 32.dp)) {
+        // Full height: the terms arrive after the sheet opens, and a sheet sized by its first (empty)
+        // content does not grow to show them.
+        LazyColumn(Modifier.fillMaxSize().testTag(ReaderTags.CHARACTERS_SHEET), contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 Text("人物 Characters", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             }

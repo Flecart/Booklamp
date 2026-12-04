@@ -1,5 +1,6 @@
 package dev.flecart.reading.feature.reader
 
+import dev.flecart.reading.ui.aiText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -299,7 +300,7 @@ private fun Thinking() {
 @Composable
 private fun ReplyText(text: String, tag: String) {
     Text(
-        text,
+        aiText(text),
         style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 28.sp),
         modifier = Modifier.padding(vertical = 8.dp).heightIn(min = 24.dp).testTag(tag),
     )

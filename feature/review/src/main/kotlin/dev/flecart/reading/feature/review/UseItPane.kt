@@ -1,5 +1,7 @@
 package dev.flecart.reading.feature.review
 
+import androidx.compose.ui.text.AnnotatedString
+import dev.flecart.reading.ui.aiText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -204,7 +206,7 @@ private fun Bubble(m: ChatMessage, modifier: Modifier) {
     val mine = m.role == ChatRole.USER
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Text(
-            m.text,
+            if (mine) AnnotatedString(m.text) else aiText(m.text),
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 28.sp),
             color = if (mine) Brand.Ink else MaterialTheme.colorScheme.onSurface,
             modifier = modifier

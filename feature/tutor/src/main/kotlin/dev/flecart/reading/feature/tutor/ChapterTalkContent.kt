@@ -1,5 +1,7 @@
 package dev.flecart.reading.feature.tutor
 
+import androidx.compose.ui.text.AnnotatedString
+import dev.flecart.reading.ui.aiText
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -214,7 +216,7 @@ private fun ChatBubble(b: Bubble) {
             ),
             modifier = Modifier.widthIn(max = 320.dp).semantics(mergeDescendants = true) {}.testTag(if (tutor) TalkTags.TUTOR else TalkTags.LEARNER),
         ) {
-            Text(b.text, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
+            Text(if (tutor) aiText(b.text) else AnnotatedString(b.text), Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyLarge)
         }
     }
 }
