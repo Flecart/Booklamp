@@ -1,0 +1,13 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+tools/.venv/
+tools/bin/
+tools/cache/
+out/
+*.epub
+__pycache__/
+data/src/main/assets/cedict.db
