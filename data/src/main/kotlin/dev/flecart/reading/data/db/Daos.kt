@@ -155,3 +155,35 @@ interface TutorDao {
     @Query("SELECT * FROM tutor_sessions WHERE id = :id")
     suspend fun session(id: Long): TutorSessionEntity?
 }
+
+@Dao
+interface BookTermDao {
+    @Query("SELECT * FROM book_terms WHERE bookId = :bookId ORDER BY text")
+    fun terms(bookId: Long): Flow<List<BookTermEntity>>
+
+    @Query("SELECT * FROM book_terms WHERE bookId = :bookId ORDER BY text")
+    suspend fun termsOnce(bookId: Long): List<BookTermEntity>
+
+    /** Inserts terms whose (bookId, text) is new; returns the rowid per row, -1 where it already existed. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(terms: List<BookTermEntity>): List<Long>
+
+    /** Sets pinyin and gloss of an existing term only where they are still missing. */
+    @Query(
+        """UPDATE book_terms SET pinyin = COALESCE(pinyin, :pinyin), gloss = COALESCE(gloss, :gloss)
+           WHERE bookId = :bookId AND text = :text"""
+    )
+    suspend fun fillMissing(bookId: Long, text: String, pinyin: String?, gloss: String?)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM mined_books WHERE bookId = :bookId)")
+    suspend fun isMined(bookId: Long): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun markMined(mined: MinedBookEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM ai_term_passes WHERE bookId = :bookId AND chapterIndex = :chapterIndex)")
+    suspend fun hasAiPass(bookId: Long, chapterIndex: Int): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun markAiPass(pass: AiTermPassEntity)
+}

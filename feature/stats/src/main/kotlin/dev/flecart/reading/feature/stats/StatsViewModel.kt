@@ -5,9 +5,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import dev.flecart.reading.data.repo.AppGraph
 import dev.flecart.reading.data.repo.BookSummary
-import dev.flecart.reading.model.Lexicon
+import dev.flecart.reading.model.BookTerm
 import dev.flecart.reading.model.Token
 import dev.flecart.reading.model.WordStatus
+import dev.flecart.reading.text.BookLexicon
 import dev.flecart.reading.text.Coverage
 import dev.flecart.reading.text.PreReading
 import dev.flecart.reading.text.Segmenter
@@ -19,9 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
@@ -70,6 +70,8 @@ private class SegmentedChapter(
     val tokens: List<Token>,
     /** word -> first sentence (by token position) containing it. */
     val firstSentence: Map<String, String>,
+    /** The book's lexicon the chapter was segmented with (dictionary + book terms). */
+    val lexicon: BookLexicon,
     /** Pre-learn ranking frozen at first computation so rows don't move under the user's finger. */
     @Volatile var preLearn: List<PreLearnWord>? = null,
 )
@@ -80,9 +82,8 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
     // Accessed from Dispatchers.Default (the ui flow) and the segmentation coroutines.
     private val chapterCache = ConcurrentHashMap<Pair<Long, Int>, SegmentedChapter>()
     private val failures = ConcurrentHashMap<Pair<Long, Int>, String>()
-    private val started: MutableSet<Pair<Long, Int>> = ConcurrentHashMap.newKeySet()
-    private val cacheMutex = Mutex()
-    @Volatile private var lexicon: Lexicon? = null
+    /** The book terms the latest segmentation of each chapter started with; new terms mean segmenting again. */
+    private val started = ConcurrentHashMap<Pair<Long, Int>, List<BookTerm>>()
 
     private val now = MutableStateFlow(nowMillis)
     /** Bumped whenever a chapter finishes segmenting (or pre-learn lists are reset), to recombine the UI state. */
@@ -93,14 +94,20 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
 
     private data class Header(val known: Int, val due: Int, val reviews: List<DayCount>?, val streak: Int?)
 
+    /** The books, with each book's current terms (they grow while mining or the AI pass runs). */
+    private val booksWithTerms = graph.library.books().flatMapLatest { books ->
+        if (books.isEmpty()) flowOf(books to emptyMap())
+        else combine(books.map { graph.bookLexicon.terms(it.id) }) { terms -> books to books.map { it.id }.zip(terms).toMap() }
+    }
+
     val ui: StateFlow<StatsUi> = combine(
         combine(graph.words.knownCount(), now.flatMapLatest { graph.cards.dueCount(it) }, reviews, streak) { k, d, r, st -> Header(k, d, r, st) },
-        graph.library.books(),
+        booksWithTerms,
         graph.words.statuses(),
         cacheVersion,
         message,
-    ) { (known, due, rev, streakDays), books, statuses, _, msg ->
-        books.forEach { ensureSegmented(it) }
+    ) { (known, due, rev, streakDays), (books, terms), statuses, _, msg ->
+        books.forEach { ensureSegmented(it, terms[it.id].orEmpty()) }
         StatsUi(
             knownCount = known,
             dueCount = due,
@@ -172,14 +179,14 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
         val key = book.id to book.currentChapter
         failures[key]?.let { return CoverageState.Failed(it) }
         val seg = chapterCache[key] ?: return CoverageState.Loading
-        val isKnown: (String) -> Boolean = { statuses[it].isKnownForCoverage() }
-        val lex = lexicon
-        val preLearn = seg.preLearn ?: if (lex != null) {
-            // Rank only words not already in review or known.
-            PreReading.rank(seg.tokens, { (statuses[it] ?: WordStatus.NEW) != WordStatus.NEW }, lex, PRE_LEARN_COUNT)
+        // Names (people, places, sects) are never words to learn.
+        val isName: (String) -> Boolean = { seg.lexicon.term(it)?.isName == true }
+        val isKnown: (String) -> Boolean = { statuses[it].isKnownForCoverage() || isName(it) }
+        // Rank only words not already in review or known.
+        val preLearn = seg.preLearn
+            ?: PreReading.rank(seg.tokens, { (statuses[it] ?: WordStatus.NEW) != WordStatus.NEW || isName(it) }, seg.lexicon, PRE_LEARN_COUNT)
                 .map { PreLearnWord(it, seg.firstSentence[it]) }
                 .also { seg.preLearn = it }
-        } else emptyList()
         return CoverageState.Ready(
             chapterIndex = seg.chapterIndex,
             chapterTitle = seg.title,
@@ -189,14 +196,15 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
         )
     }
 
-    private fun ensureSegmented(book: BookSummary) {
+    /** Segments the book's current chapter, again whenever the book's [terms] change. */
+    private fun ensureSegmented(book: BookSummary, terms: List<BookTerm>) {
         val key = book.id to book.currentChapter
-        if (!started.add(key)) return
+        if (started.put(key, terms) == terms) return
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                val lex = cacheMutex.withLock { lexicon ?: graph.dictionary.lexicon().also { lexicon = it } }
+                val lexicon = graph.bookLexicon.lexicon(book.id)
                 val chapter = graph.library.chapter(book.id, book.currentChapter)
-                val segmenter = Segmenter(lex)
+                val segmenter = Segmenter(lexicon)
                 val tokens = ArrayList<Token>()
                 val firstSentence = HashMap<String, String>()
                 for (p in chapter.paragraphs) {
@@ -210,11 +218,15 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
                     }
                     tokens += pt
                 }
-                chapterCache[key] = SegmentedChapter(book.id, chapter.index, chapter.title, tokens, firstSentence)
+                // Only the segmentation for the latest terms may land (an older one can finish last).
+                if (started[key] == terms) {
+                    chapterCache[key] = SegmentedChapter(book.id, chapter.index, chapter.title, tokens, firstSentence, lexicon)
+                    failures.remove(key)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                failures[key] = e.message ?: "Couldn't read this chapter"
+                if (started[key] == terms) failures[key] = e.message ?: "Couldn't read this chapter"
             }
             cacheVersion.update { it + 1 }
         }

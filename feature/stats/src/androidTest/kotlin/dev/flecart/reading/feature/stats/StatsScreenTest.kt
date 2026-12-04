@@ -15,9 +15,12 @@ import androidx.compose.ui.test.hasText
 import dev.flecart.reading.data.repo.AppGraph
 import dev.flecart.reading.data.repo.Card
 import dev.flecart.reading.data.repo.CardRepository
+import dev.flecart.reading.model.BookTerm
 import dev.flecart.reading.model.CardType
 import dev.flecart.reading.model.ParsedChapter
 import dev.flecart.reading.model.SrsState
+import dev.flecart.reading.model.TermKind
+import dev.flecart.reading.model.TermSource
 import dev.flecart.reading.model.Token
 import dev.flecart.reading.model.WordStatus
 import dev.flecart.reading.text.Coverage
@@ -28,6 +31,7 @@ import dev.flecart.reading.ui.ShudengTheme
 import dev.flecart.reading.ui.testing.FakeAppGraph
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -176,6 +180,29 @@ class StatsScreenTest {
             runCatching { rule.onNodeWithTag("add_${bookId}_竟然").assertIsNotEnabled() }.isSuccess
         }
         rule.onNodeWithTag("add_${bookId}_竟然").assertIsNotEnabled()
+    }
+
+    private fun waitForCoverage(text: String) = rule.waitUntil(10_000) {
+        runCatching { rule.onNodeWithTag("coverage_$bookId").assertTextEquals(text) }.isSuccess
+    }
+
+    private fun hasPreLearn(word: String) = rule.onAllNodesWithTag("prelearn_${bookId}_$word").fetchSemanticsNodes().isNotEmpty()
+
+    @Test
+    fun bookTermsAreSingleWordsAndNamesAreNeverUnknown() {
+        launch()
+        waitForCoverage("53.3%")
+        assertTrue(hasPreLearn("酒楼"))
+
+        // Mining finds a place: 酒楼大堂 becomes one known token (14 words, 9 known) and leaves pre-learning.
+        fake.bookTerms.value = mapOf(bookId to listOf(BookTerm("酒楼大堂", TermKind.PLACE, TermSource.MINED)))
+        waitForCoverage("64.3%")
+        listOf("酒楼", "大堂", "酒楼大堂").forEach { assertFalse(it, hasPreLearn(it)) }
+
+        // An idiom is one token too, but still a word to learn (14 words, 8 known).
+        fake.bookTerms.value = mapOf(bookId to listOf(BookTerm("酒楼大堂", TermKind.IDIOM, TermSource.AI)))
+        waitForCoverage("57.1%")
+        assertTrue(hasPreLearn("酒楼大堂"))
     }
 
     @Test

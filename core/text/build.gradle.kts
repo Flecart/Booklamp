@@ -6,4 +6,5 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 dependencies {
     api(project(":core:model"))
     testImplementation(libs.junit)
+    testImplementation(project(":core:epub"))
 }
