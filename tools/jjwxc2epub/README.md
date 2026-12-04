@@ -4,13 +4,18 @@ Desktop tool that turns the **free** chapters of a [晋江文学城 (jjwxc.net)]
 novel into an EPUB3 file you can import into 书灯 Shudeng. The Android app never fetches websites;
 this script is the only scraper.
 
+> **Responsible use.** For personal reading only. The script downloads only the chapters that
+> jjwxc shows for free to everyone, slowly and with a cache. Do not share or publish the EPUBs
+> you make: the novels belong to their authors. Respect the site's terms, and buy the VIP
+> chapters to support the author.
+
 ## Usage
 
 ```sh
 tools/.venv/bin/python tools/jjwxc2epub/jjwxc2epub.py <novelid|url> [-o out.epub] [--delay 1.5] [--cache DIR]
 
 # example
-tools/.venv/bin/python tools/jjwxc2epub/jjwxc2epub.py 8771112 -o out/shanzhu.epub
+tools/.venv/bin/python tools/jjwxc2epub/jjwxc2epub.py 8771112 -o out/book.epub
 ```
 
 - `novelid|url`: a numeric novel id or any `onebook.php?novelid=N...` URL.
@@ -54,7 +59,7 @@ dc:identifier as a stable UUID per novel, dc:description), `nav.xhtml`, `toc.ncx
 chapter, `lang="zh-CN"`, `<h2>` title and one `<p>` per paragraph), and `vip.xhtml`.
 
 Validated with [EPUBCheck](https://github.com/w3c/epubcheck):
-`java -jar tools/bin/epubcheck-dl/epubcheck-5.4.0/epubcheck.jar out/shanzhu.epub` reports 0 errors and 0 warnings.
+`java -jar tools/bin/epubcheck-dl/epubcheck-5.4.0/epubcheck.jar out/book.epub` reported 0 errors and 0 warnings.
 
 ## Tests
 
@@ -62,5 +67,6 @@ Validated with [EPUBCheck](https://github.com/w3c/epubcheck):
 tools/.venv/bin/python -m unittest discover -s tools/jjwxc2epub
 ```
 
-The tests use no network. They run against trimmed GB18030 fixtures in `fixtures/` and cover
+The tests use no network. They run against small GB18030 fixtures in `fixtures/` that copy the
+site's page structure but contain only made-up text (no real novel content). They cover
 free and VIP chapter-list parsing, body extraction, the EPUB structure and cache behaviour.

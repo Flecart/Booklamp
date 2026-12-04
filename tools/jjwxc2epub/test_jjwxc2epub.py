@@ -37,30 +37,30 @@ def load(name: str) -> str:
 
 class ParseIndexTest(unittest.TestCase):
     def setUp(self):
-        self.novel = j.parse_index(load("index_8771112.html"), "8771112")
+        self.novel = j.parse_index(load("index_sample.html"), "1234567")
 
     def test_metadata(self):
-        self.assertEqual(self.novel.title, "山主之女")
-        self.assertEqual(self.novel.author, "藤萝为枝")
-        self.assertTrue(self.novel.description.startswith("升平十四年冬"))
-        self.assertIn("8771112", self.novel.cover_url)
+        self.assertEqual(self.novel.title, "灯下读书")
+        self.assertEqual(self.novel.author, "示例作者")
+        self.assertTrue(self.novel.description.startswith("林小雨来到北京"))
+        self.assertIn("1234567", self.novel.cover_url)
         self.assertTrue(self.novel.cover_url.startswith("http"))
 
     def test_free_vs_vip(self):
         chs = self.novel.chapters
         self.assertEqual([c.number for c in chs], [1, 2, 19, 20])
         self.assertEqual([c.vip for c in chs], [False, False, True, True])
-        self.assertEqual(chs[0].title, "王朝叛臣")
-        self.assertEqual(chs[0].url, "https://www.jjwxc.net/onebook.php?novelid=8771112&chapterid=1")
+        self.assertEqual(chs[0].title, "初到书店")
+        self.assertEqual(chs[0].url, "https://www.jjwxc.net/onebook.php?novelid=1234567&chapterid=1")
         # VIP title must not pick up the "[VIP]" marker anchor.
-        self.assertEqual(chs[2].title, "回门")
+        self.assertEqual(chs[2].title, "雪夜")
         self.assertIsNone(chs[2].url)
-        self.assertEqual(j.vip_label(chs[2]), "第19章 回门（VIP，未收录）")
+        self.assertEqual(j.vip_label(chs[2]), "第19章 雪夜（VIP，未收录）")
 
     def test_parse_novel_id(self):
-        self.assertEqual(j.parse_novel_id("8771112"), "8771112")
+        self.assertEqual(j.parse_novel_id("1234567"), "1234567")
         self.assertEqual(
-            j.parse_novel_id("https://www.jjwxc.net/onebook.php?novelid=8771112&chapterid=3"), "8771112"
+            j.parse_novel_id("https://www.jjwxc.net/onebook.php?novelid=1234567&chapterid=3"), "1234567"
         )
         with self.assertRaises(ValueError):
             j.parse_novel_id("https://example.com/")
@@ -68,17 +68,17 @@ class ParseIndexTest(unittest.TestCase):
 
 class ExtractBodyTest(unittest.TestCase):
     def test_paragraphs(self):
-        paras = j.extract_body(load("chapter_8771112_1.html"))
+        paras = j.extract_body(load("chapter_sample_1.html"))
         self.assertEqual(len(paras), 4)
-        self.assertEqual(paras[0], "湛云葳也没想到自己直到死前，反复惦念的，竟然是那一日。")
-        self.assertEqual(paras[1], "那是升平十四年，一个隆冬。")
+        self.assertEqual(paras[0], "林小雨没想到自己第一次来北京，最想去的地方竟然是一家旧书店。")
+        self.assertEqual(paras[1], "那是一个下雪的冬天。")
         for p in paras:
             self.assertNotIn("　", p)
             self.assertEqual(p, p.strip())
 
     def test_drops_chrome_and_notes(self):
-        text = "".join(j.extract_body(load("chapter_8771112_1.html")))
-        for junk in ("添加书签", "投诉", "插入书签", "作者有话说", "新文开啦", "读者评论", "王朝叛臣", "晋江"):
+        text = "".join(j.extract_body(load("chapter_sample_1.html")))
+        for junk in ("添加书签", "投诉", "插入书签", "作者有话说", "新文开啦", "读者评论", "初到书店", "晋江"):
             self.assertNotIn(junk, text)
 
     def test_missing_body_raises(self):
@@ -90,7 +90,7 @@ class ExtractBodyTest(unittest.TestCase):
 
 class EpubTest(unittest.TestCase):
     def build(self, cover=PNG):
-        novel = j.parse_index(load("index_8771112.html"), "8771112")
+        novel = j.parse_index(load("index_sample.html"), "1234567")
         chapters = {}
         for ref in novel.chapters:
             if not ref.vip:
@@ -129,12 +129,12 @@ class EpubTest(unittest.TestCase):
         opf = ET.fromstring(z.read("OEBPS/content.opf"))
         self.assertEqual(opf.get("version"), "3.0")
         md = opf.find("opf:metadata", NS)
-        self.assertEqual(md.find("dc:title", NS).text, "山主之女")
-        self.assertEqual(md.find("dc:creator", NS).text, "藤萝为枝")
+        self.assertEqual(md.find("dc:title", NS).text, "灯下读书")
+        self.assertEqual(md.find("dc:creator", NS).text, "示例作者")
         self.assertEqual(md.find("dc:language", NS).text, "zh-CN")
         ident = md.find("dc:identifier", NS)
         self.assertEqual(ident.get("id"), opf.get("unique-identifier"))
-        self.assertTrue(md.find("dc:description", NS).text.startswith("升平十四年冬"))
+        self.assertTrue(md.find("dc:description", NS).text.startswith("林小雨来到北京"))
         items = {i.get("id"): i for i in opf.find("opf:manifest", NS)}
         self.assertEqual(items["nav"].get("properties"), "nav")
         self.assertEqual(items["cover-image"].get("properties"), "cover-image")
@@ -150,13 +150,13 @@ class EpubTest(unittest.TestCase):
         z = self.build()
         ch = ET.fromstring(z.read("OEBPS/chapter0001.xhtml"))
         self.assertEqual(ch.get("lang"), "zh-CN")
-        self.assertEqual(ch.find(".//x:h2", NS).text, "王朝叛臣")
+        self.assertEqual(ch.find(".//x:h2", NS).text, "初到书店")
         ps = [p.text for p in ch.findall(".//x:body/x:p", NS)]
         self.assertEqual(ps, ["第一段 <&> \"引号\"", "第二段"])
         nav = ET.fromstring(z.read("OEBPS/nav.xhtml"))
         labels = [a.text for a in nav.findall(".//x:nav//x:a", NS)]
-        self.assertEqual(labels, ["第1章 王朝叛臣", "第2章 重回过去",
-                                  "第19章 回门（VIP，未收录）", "第20章 委屈（VIP，未收录）"])
+        self.assertEqual(labels, ["第1章 初到书店", "第2章 第一本书",
+                                  "第19章 雪夜（VIP，未收录）", "第20章 新朋友（VIP，未收录）"])
         ncx_labels = [t.text for t in ET.fromstring(z.read("OEBPS/toc.ncx")).findall(".//ncx:navPoint/ncx:navLabel/ncx:text", NS)]
         self.assertEqual(ncx_labels, labels)
 
@@ -192,7 +192,7 @@ class FetcherCacheTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 f.get("u", "c.html", j._validate_chapter)
             self.assertFalse((Path(d) / "c.html").exists())
-            s.payload = (FIX / "chapter_8771112_1.html").read_bytes()
+            s.payload = (FIX / "chapter_sample_1.html").read_bytes()
             f.get("u", "c.html", j._validate_chapter)
             f.get("u", "c.html", j._validate_chapter)
             self.assertEqual(s.calls, 2)
