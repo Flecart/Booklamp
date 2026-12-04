@@ -201,7 +201,9 @@ private fun Result(
     Text(PlacementText.result(r.applied), Modifier.testTag(PlacementTags.RESULT_TEXT), style = MaterialTheme.typography.bodyLarge)
     if (r.applied > 0) {
         Button(onClick = onApply, Modifier.fillMaxWidth().testTag(PlacementTags.APPLY)) { Text(PlacementText.APPLY) }
-        OutlinedButton(onClick = onLower, Modifier.fillMaxWidth().testTag(PlacementTags.LOWER)) { Text(PlacementText.LOWER) }
+        if (r.applied > 1) {
+            OutlinedButton(onClick = onLower, Modifier.fillMaxWidth().testTag(PlacementTags.LOWER)) { Text(PlacementText.LOWER) }
+        }
         TextButton(onClick = onSkip, Modifier.fillMaxWidth().testTag(PlacementTags.SKIP)) { Text(PlacementText.SKIP) }
     } else {
         Button(onClick = onSkip, Modifier.fillMaxWidth().testTag(PlacementTags.DONE)) { Text(PlacementText.DONE) }

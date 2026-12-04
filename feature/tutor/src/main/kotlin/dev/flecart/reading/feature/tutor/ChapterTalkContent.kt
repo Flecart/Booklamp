@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -57,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -141,7 +143,7 @@ internal fun ChapterTalkContent(graph: AppGraph, bookId: Long, chapterIndex: Int
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             when {
                 ui.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 ui.loadError != null -> Text(
@@ -255,8 +257,23 @@ private fun InputArea(enabled: Boolean, onSend: (String) -> Boolean) {
     var text by rememberSaveable { mutableStateOf("") }
     val submit = { if (onSend(text)) text = "" }
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                placeholder = { Text(TalkText.PLACEHOLDER) },
+                modifier = Modifier.weight(1f).testTag(TalkTags.INPUT),
+                maxLines = 4,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send, hintLocales = LocaleList("zh-CN")),
+                keyboardActions = KeyboardActions(onSend = { submit() }),
+            )
+            IconButton(onClick = submit, enabled = enabled && text.isNotBlank(), modifier = Modifier.testTag(TalkTags.SEND)) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send",
+                    tint = if (enabled && text.isNotBlank()) Brand.Flame else MaterialTheme.colorScheme.outline)
+            }
+        }
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TalkText.COMMANDS.forEachIndexed { i, (label, send) ->
@@ -266,21 +283,6 @@ private fun InputArea(enabled: Boolean, onSend: (String) -> Boolean) {
                     enabled = enabled,
                     modifier = Modifier.testTag(TalkTags.chip(i)),
                 )
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                placeholder = { Text(TalkText.PLACEHOLDER) },
-                modifier = Modifier.weight(1f).testTag(TalkTags.INPUT),
-                maxLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { submit() }),
-            )
-            IconButton(onClick = submit, enabled = enabled && text.isNotBlank(), modifier = Modifier.testTag(TalkTags.SEND)) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send",
-                    tint = if (enabled && text.isNotBlank()) Brand.Flame else MaterialTheme.colorScheme.outline)
             }
         }
     }

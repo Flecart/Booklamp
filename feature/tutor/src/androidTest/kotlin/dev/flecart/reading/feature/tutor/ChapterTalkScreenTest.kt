@@ -12,6 +12,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.flecart.reading.data.repo.AiStatus
+import dev.flecart.reading.data.repo.AppGraph
+import dev.flecart.reading.data.repo.TutorRepository
 import dev.flecart.reading.data.repo.Card
 import dev.flecart.reading.data.repo.NetworkHint
 import dev.flecart.reading.model.CardType
@@ -52,11 +54,11 @@ class ChapterTalkScreenTest {
 
     private var backs = 0
 
-    private fun launch(g: FakeAppGraph) {
+    private fun launch(g: FakeAppGraph, provided: AppGraph = g) {
         val bookId = g.seedBook("仙侠", listOf(ParsedChapter(0, "第1章 酒楼", listOf("她坐在酒楼大堂。", "没想到他竟然来了。"))))
         rule.setContent {
             ShudengTheme(dark = false) {
-                CompositionLocalProvider(LocalAppGraph provides g) { ChapterTalkScreen(bookId, 0, onBack = { backs++ }) }
+                CompositionLocalProvider(LocalAppGraph provides provided) { ChapterTalkScreen(bookId, 0, onBack = { backs++ }) }
             }
         }
     }
@@ -159,13 +161,30 @@ class ChapterTalkScreenTest {
         assertEquals(calls.messages[0], calls.messages[1])
     }
 
+    private data class Saved(val mode: String, val bookId: Long?, val chapter: Int?, val transcript: List<ChatMessage>)
+
     @Test
-    fun backButton_callsOnBack() {
+    fun back_savesSession_andCallsOnBack() {
         val (g, _) = graph { Result.success("你好") }
-        launch(g)
+        val saved = mutableListOf<Saved>()
+        val recording = object : AppGraph by g {
+            override val tutor = object : TutorRepository by g.tutor {
+                override suspend fun saveSession(mode: String, bookId: Long?, chapterIndex: Int?, transcript: List<ChatMessage>): Long {
+                    saved += Saved(mode, bookId, chapterIndex, transcript)
+                    return 1L
+                }
+            }
+        }
+        launch(g, recording)
         waitForCount(TalkTags.TUTOR, 1)
         rule.onNodeWithTag(TalkTags.BACK).performClick()
-        rule.waitForIdle()
+        rule.waitUntil(5_000) { saved.isNotEmpty() }
         assertEquals(1, backs)
+        assertEquals(1, saved.size)
+        val s = saved[0]
+        assertEquals("CHAPTER_TALK", s.mode)
+        assertEquals(1L, s.bookId)
+        assertEquals(0, s.chapter)
+        assertEquals(listOf(ChatMessage(ChatRole.USER, "开始吧"), ChatMessage(ChatRole.ASSISTANT, "你好")), s.transcript)
     }
 }
