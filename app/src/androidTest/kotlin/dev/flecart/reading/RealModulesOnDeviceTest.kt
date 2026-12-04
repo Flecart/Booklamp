@@ -26,7 +26,7 @@ class RealModulesOnDeviceTest {
         val ms = (System.nanoTime() - t0) / 1_000_000
         android.util.Log.i("RealModules", "lexicon load ${ms}ms, maxWordLength=${lexicon.maxWordLength}")
         assertTrue(lexicon.contains("没想到"))
-        val text = "湛云葳也没想到自己直到死前，反复惦念的，竟然是那一日。她坐在酒楼大堂，目送一人赴极刑。"
+        val text = "林小雨也没想到自己直到离开前，反复惦念的，竟然是那一家书店。她坐在酒楼大堂，目送朋友离开北京。"
         val tokens = Segmenter(lexicon).segment(text)
         assertEquals(text, tokens.joinToString("") { it.text })
         val words = tokens.filter { it.isWord }.map { it.text }

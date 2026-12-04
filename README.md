@@ -9,7 +9,7 @@ An Android EPUB reader for learners of Chinese who want to read real novels. Tap
 
 Replies stream in as they are written. Each book also gets its own lexicon of character names, places and 成语, found offline and refined by an optional AI pass over each chapter. Everything except the AI features works offline, and your progress can be backed up to a single file and restored.
 
-Bring your own DRM-free EPUB: the app never downloads books or fetches websites.
+Bring your own DRM-free EPUB: the app never downloads books or fetches websites. For web novels on 晋江文学城 (jjwxc.net), a separate desktop script, [`tools/jjwxc2epub`](tools/jjwxc2epub/README.md), turns a novel's **free** chapters into an EPUB for your own reading. It skips paid chapters, has no login and does not get around the paywall. Please don't share the books it makes.
 
 ## Screenshots
 
@@ -126,7 +126,7 @@ No API key or private key is stored in this repository. The repository contains 
 | `feature/tutor` | Placement check and chapter talk |
 | `feature/settings` | AI, reading, learning data, about and licenses |
 | `app` | Navigation, dependency wiring, "open .epub" intents |
-| `tools` | `build_dict.py` (dictionary builder) and dev scripts |
+| `tools` | `build_dict.py` (dictionary builder), `jjwxc2epub` (free web-novel chapters to EPUB, personal use) and dev scripts |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the data flow and the learning design.
 

@@ -15,7 +15,7 @@ class RealTextTest {
     }
 
     @Test fun novelParagraph() {
-        val p = "湛云葳也没想到自己直到死前，反复惦念的，竟然是那一日。那是升平十四年，一个隆冬。她坐在酒楼大堂，目送一人赴极刑。"
+        val p = "林小雨也没想到自己直到离开前，反复惦念的，竟然是那一家书店。那是二零一四年，一个隆冬。她坐在酒楼大堂，目送朋友离开北京。"
         val tokens = seg.segment(p)
         assertEquals(p, tokens.joinToString("") { it.text })
         val words = tokens.filter { it.isWord }.map { it.text }
