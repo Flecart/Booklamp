@@ -1,12 +1,17 @@
 package dev.flecart.reading.feature.settings
 
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import dev.flecart.reading.data.repo.AiStatus
+import dev.flecart.reading.ui.LocalAppGraph
 
 /** CONTRACT (frozen entry point): AxonHub base URL, API key, model, max tokens, "Test connection". */
 @Composable
-fun SettingsScreen() { Text("Settings (Wave 2)") }
+fun SettingsScreen() {
+    val context = LocalContext.current
+    val opener = LocalVpnSettingsOpener.current
+    SettingsContent(graph = LocalAppGraph.current, onOpenVpn = { opener(context) })
+}
 
 /**
  * CONTRACT (frozen): reusable banner other features show before/around AI actions.
@@ -15,4 +20,8 @@ fun SettingsScreen() { Text("Settings (Wave 2)") }
  * NOT_CONFIGURED -> "Set up AI in Settings". OK -> renders nothing.
  */
 @Composable
-fun AiStatusBanner(status: AiStatus?, onRetry: () -> Unit) { }
+fun AiStatusBanner(status: AiStatus?, onRetry: () -> Unit) {
+    val context = LocalContext.current
+    val opener = LocalVpnSettingsOpener.current
+    AiStatusBannerContent(status = status, onRetry = onRetry, onOpenVpn = { opener(context) })
+}
