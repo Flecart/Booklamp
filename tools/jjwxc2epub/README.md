@@ -30,15 +30,17 @@ and the EPUB is still written).
 
 VIP (paid) chapters are **never fetched**. The script uses no login, no cookies and no paywall
 bypass. VIP chapters appear in the table of contents as `第K章 <title>（VIP，未收录）` and link to one
-notice page (`vip.xhtml`) that lists them. They have no content file of their own. To read them,
+notice page (`vip.xhtml#vK`) that lists them. They have no content file of their own. The notice page
+exists because EPUB nav and NCX entries need a link target. To read them,
 buy them on jjwxc and support the author.
 
 ## What gets extracted
 
 - Metadata comes from `onebook.php?novelid=N`: title, author, synopsis (`#novelintro`), cover and
   the chapter list (`tr[itemprop~=chapter]`). Free rows link `onebook.php?novelid=N&chapterid=K`.
-  VIP rows carry `rel=".../onebook_vip.php?..."` and `id="vip_K"`. Volume heading rows are kept as
-  nav groups when present.
+  VIP rows carry `rel=".../onebook_vip.php?..."` and `id="vip_K"`. Volume heading rows
+  (`.volumnfont` / `tr.chapterbar`) become nav groups. This is best effort and untested, because the
+  sample novel has no volumes.
 - The chapter body is the text of `#paragraph_comment_content`. Author notes (`作者有话说`), comments,
   bookmarks and the rest of the site chrome sit outside it and are dropped. The leading U+3000
   indentation is stripped, and every line break starts a new `<p>`.
@@ -52,7 +54,7 @@ dc:identifier as a stable UUID per novel, dc:description), `nav.xhtml`, `toc.ncx
 chapter, `lang="zh-CN"`, `<h2>` title and one `<p>` per paragraph), and `vip.xhtml`.
 
 Validated with [EPUBCheck](https://github.com/w3c/epubcheck):
-`java -jar tools/bin/epubcheck-*/epubcheck.jar out/shanzhu.epub` reports 0 errors and 0 warnings.
+`java -jar tools/bin/epubcheck-dl/epubcheck-5.4.0/epubcheck.jar out/shanzhu.epub` reports 0 errors and 0 warnings.
 
 ## Tests
 
