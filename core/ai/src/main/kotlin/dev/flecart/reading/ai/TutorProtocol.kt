@@ -123,7 +123,34 @@ object TutorProtocol {
         Prompts.render(Prompts.load(TUTOR_CORE), mapOf("level" to level)) + "\n" +
             Prompts.render(Prompts.load(USE_IT), mapOf("word" to word, "pinyin" to pinyin, "definition" to definition))
 
-    /** Prompt for explain-sentence (standalone, no tutor_core). Send as the system prompt with a short user turn. */
+    /** [explainChatSystem] when nothing is known about the learner's words in the sentence. */
     fun explainSentenceSystem(sentence: String, context: String): String =
-        Prompts.render(Prompts.load(EXPLAIN_SENTENCE), mapOf("sentence" to sentence, "context" to context))
+        explainChatSystem(sentence, context, newWords = emptyList(), learningWords = emptyList(), names = emptyList())
+
+    /**
+     * System prompt for the explain-sentence chat (standalone, no tutor_core). The model gives a translation
+     * plus only the few words that matter for this learner, so it is told which words of the sentence are
+     * [newWords] / [learningWords]; [names] (book characters, places, sects) are listed so they are not
+     * glossed as vocabulary. The first user turn asks for the explanation; later turns are follow-ups.
+     */
+    fun explainChatSystem(
+        sentence: String,
+        context: String,
+        newWords: List<String>,
+        learningWords: List<String>,
+        names: List<String>,
+        level: String = "4",
+    ): String = Prompts.render(
+        Prompts.load(EXPLAIN_SENTENCE),
+        mapOf(
+            "level" to level,
+            "sentence" to sentence,
+            "context" to context,
+            "new_words" to wordList(newWords),
+            "learning_words" to wordList(learningWords),
+            "names" to wordList(names),
+        ),
+    )
+
+    private fun wordList(words: List<String>) = words.joinToString("、").ifEmpty { "(none)" }
 }

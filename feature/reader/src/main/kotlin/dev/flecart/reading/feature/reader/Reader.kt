@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
@@ -73,7 +74,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.flecart.reading.data.repo.AppGraph
 import dev.flecart.reading.model.DictEntry
-import dev.flecart.reading.model.Lexicon
 import dev.flecart.reading.model.Token
 import dev.flecart.reading.model.WordStatus
 import dev.flecart.reading.ui.Brand
@@ -128,10 +128,24 @@ internal object ReaderTags {
     const val KNOW_REST_CONFIRM = "chapter_know_rest_confirm"
     const val KNOW_REST_DIALOG = "chapter_know_rest_dialog"
     const val SENTENCE_IN_SHEET = "word_sheet_sentence"
+    const val WORD_ASK_AI = "word_ask_ai"
+    const val WORD_TERM_KIND = "word_term_kind"
+    const val EXPLAIN_STREAMING = "explain_streaming"
+    const val EXPLAIN_INPUT = "explain_input"
+    const val EXPLAIN_SEND = "explain_send"
+    const val MORE = "reader_more"
+    const val MENU_CHARACTERS = "reader_menu_characters"
+    const val MENU_CHAPTER_TALK = "reader_menu_chapter_talk"
+    const val CHARACTERS_SHEET = "characters_sheet"
+    const val CHARACTERS_FIND = "characters_find"
+    const val CHARACTERS_PROGRESS = "characters_progress"
+    const val CHARACTERS_RESULT = "characters_result"
     fun preReadingWord(w: String) = "pre_reading_word_$w"
     fun preReadingAdd(w: String) = "pre_reading_add_$w"
     fun paragraph(i: Int) = "paragraph_$i"
     fun chapterItem(i: Int) = "chapter_item_$i"
+    fun explainChip(i: Int) = "explain_chip_$i"
+    fun term(text: String) = "term_$text"
 }
 
 internal const val MIN_FONT = ReaderPrefs.MIN_FONT_SP.toFloat()
@@ -139,17 +153,33 @@ internal const val MAX_FONT = ReaderPrefs.MAX_FONT_SP.toFloat()
 private const val HEADER_ITEMS = 1
 private const val END_KEY = "chapter-end"
 
-/** What the user tapped: a word in its sentence and paragraph; [offsetInSentence] locates the tapped occurrence. */
+/**
+ * What the user tapped: a word in its sentence and paragraph; [offsetInSentence] locates the tapped occurrence.
+ * [sentenceWords] are the sentence's word tokens, for asking the AI about it.
+ */
 internal data class WordSelection(
     val word: String,
     val sentence: String,
     val paragraph: String,
     val chapterIndex: Int,
     val offsetInSentence: Int = -1,
+    val sentenceWords: List<String> = emptyList(),
 )
 
-/** What the user long-pressed: the sentence around a word. */
-internal data class SentenceSelection(val word: String, val sentence: String, val paragraph: String)
+/**
+ * A sentence to explain: [words] are its word tokens; [question], if set, is sent as the first message
+ * right away (instead of waiting for the "Explain" button).
+ */
+internal data class SentenceSelection(
+    val sentence: String,
+    val paragraph: String,
+    val words: List<String>,
+    val question: String? = null,
+)
+
+/** The word tokens of [tokens] inside the char range [span]. */
+private fun wordsIn(tokens: List<Token>, span: IntRange) =
+    tokens.filter { it.isWord && it.start >= span.first && it.end <= span.last + 1 }.map { it.text }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -166,7 +196,6 @@ internal fun ReaderContent(
     DisposableEffect(model) { onDispose { model.dispose() } }
 
     val statuses by remember(graph) { graph.words.statuses() }.collectAsState(initial = emptyMap())
-    val lexicon = model.lexicon
     val context = LocalContext.current
     var fontSize by rememberSaveable { mutableFloatStateOf(ReaderPrefs.DEFAULT_FONT_SP.toFloat()) }
     var showPinyin by rememberSaveable { mutableStateOf(ReaderPrefs.DEFAULT_PINYIN_UNKNOWN) }
@@ -187,13 +216,14 @@ internal fun ReaderContent(
         graph.appScope.launch(Dispatchers.IO) { runCatching { ReaderPrefs.write(context, v) } }
     }
     var showChapters by remember { mutableStateOf(false) }
+    var showCharacters by remember { mutableStateOf(false) }
     var wordSel by remember { mutableStateOf<WordSelection?>(null) }
     var sentenceSel by remember { mutableStateOf<SentenceSelection?>(null) }
     val speech = rememberSpeech()
     val open = model.open
 
     if (showPinyin && open != null) {
-        LaunchedEffect(open.chapter, statuses, lexicon) { model.ensurePinyin(open.chapter, statuses) }
+        LaunchedEffect(open.chapter, statuses) { model.ensurePinyin(open.chapter, statuses) }
     }
 
     Scaffold(
@@ -211,17 +241,19 @@ internal fun ReaderContent(
                 onPinyin = { showPinyin = it; persistPrefs() },
                 fontSize = fontSize,
                 onFontSize = { fontSize = it.coerceIn(MIN_FONT, MAX_FONT); persistPrefs() },
+                onCharacters = { showCharacters = true },
+                onChapterTalk = open?.let { o -> { onChapterTalk(bookId, o.chapter.index) } },
             )
         },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when {
-                open != null -> key(open) {
+                // Keyed by visit, not chapter: re-segmenting after new book terms keeps the page and its scroll.
+                open != null -> key(open.visit) {
                     ChapterPage(
                         model = model,
                         open = open,
                         statuses = statuses,
-                        lexicon = lexicon,
                         fontSize = fontSize.sp,
                         showPinyin = showPinyin,
                         onWordTap = { para, token ->
@@ -231,11 +263,15 @@ internal fun ReaderContent(
                             wordSel = WordSelection(
                                 token.text, text.substring(span.first, span.last + 1), text, open.chapter.index,
                                 offsetInSentence = token.start - span.first,
+                                sentenceWords = wordsIn(open.chapter.tokens[para], span),
                             )
                         },
                         onWordLongPress = { para, token ->
                             val text = open.chapter.paragraphs[para]
-                            sentenceSel = SentenceSelection(token.text, sentenceAt(text, token.start), text)
+                            val span = sentenceSpanAt(text, token.start)
+                            sentenceSel = SentenceSelection(
+                                text.substring(span.first, span.last + 1), text, wordsIn(open.chapter.tokens[para], span),
+                            )
                         },
                         onChapterTalk = { onChapterTalk(bookId, open.chapter.index) },
                     )
@@ -266,19 +302,34 @@ internal fun ReaderContent(
             onDismiss = { showChapters = false },
         )
     }
+    if (showCharacters) {
+        CharactersSheet(
+            graph = graph,
+            bookId = bookId,
+            chapterIndex = open?.chapter?.index,
+            onDismiss = { showCharacters = false },
+        )
+    }
     wordSel?.let { sel ->
         WordSheet(
             graph = graph,
             bookId = bookId,
             selection = sel,
+            term = model.lexicon?.term(sel.word),
             status = statuses[sel.word] ?: WordStatus.NEW,
             speech = speech,
             write = model::write,
+            onAskAi = {
+                wordSel = null
+                sentenceSel = SentenceSelection(sel.sentence, sel.paragraph, sel.sentenceWords, question = askAboutWord(sel.word))
+            },
             onDismiss = { wordSel = null },
         )
     }
-    sentenceSel?.let { sel ->
-        SentenceSheet(graph = graph, selection = sel, onDismiss = { sentenceSel = null })
+    val sel = sentenceSel
+    val lexicon = model.lexicon
+    if (sel != null && lexicon != null) {
+        key(sel) { SentenceSheet(graph = graph, selection = sel, lexicon = lexicon, onDismiss = { sentenceSel = null }) }
     }
 }
 
@@ -296,8 +347,12 @@ private fun ReaderTopBar(
     onPinyin: (Boolean) -> Unit,
     fontSize: Float,
     onFontSize: (Float) -> Unit,
+    onCharacters: () -> Unit,
+    /** null until a chapter is open. */
+    onChapterTalk: (() -> Unit)?,
 ) {
     var fontMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
     TopAppBar(
         windowInsets = WindowInsets(0),
         navigationIcon = {
@@ -355,6 +410,24 @@ private fun ReaderTopBar(
                         enabled = false, onClick = {})
                 }
             }
+            Box {
+                IconButton(onClick = { moreMenu = true }, modifier = Modifier.testTag(ReaderTags.MORE)) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More 更多")
+                }
+                DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Characters 人物") },
+                        onClick = { moreMenu = false; onCharacters() },
+                        modifier = Modifier.testTag(ReaderTags.MENU_CHARACTERS),
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Chapter talk 和老师聊") },
+                        enabled = onChapterTalk != null,
+                        onClick = { moreMenu = false; onChapterTalk?.invoke() },
+                        modifier = Modifier.testTag(ReaderTags.MENU_CHAPTER_TALK),
+                    )
+                }
+            }
         },
     )
 }
@@ -365,7 +438,6 @@ private fun ChapterPage(
     model: ReaderModel,
     open: OpenChapter,
     statuses: Map<String, WordStatus>,
-    lexicon: Lexicon?,
     fontSize: TextUnit,
     showPinyin: Boolean,
     onWordTap: (paragraph: Int, token: Token) -> Unit,
@@ -373,6 +445,7 @@ private fun ChapterPage(
     onChapterTalk: () -> Unit,
 ) {
     val chapter = open.chapter
+    val lexicon = chapter.lexicon
     val lastParagraph = (chapter.paragraphs.size - 1).coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = if (open.startParagraph > 0) open.startParagraph + HEADER_ITEMS else 0)
 
@@ -394,11 +467,14 @@ private fun ChapterPage(
         model.markEncountered(chapter)
     }
 
+    // Names are not vocabulary: never pre-taught, and left out of coverage.
     val allTokens = remember(chapter) { chapter.tokens.flatten() }
-    val preWords = remember(allTokens, statuses, lexicon) {
-        lexicon?.let { lex -> PreReading.rank(allTokens, { isKnownStatus(statuses[it]) }, lex, limit = PRE_READING_COUNT) }
+    val preWords = remember(allTokens, statuses) {
+        PreReading.rank(allTokens, { isKnownStatus(statuses[it]) || lexicon.isName(it) }, lexicon, limit = PRE_READING_COUNT)
     }
-    val coverage = remember(allTokens, statuses) { Coverage.known(allTokens) { isKnownStatus(statuses[it]) } }
+    val coverage = remember(allTokens, statuses) {
+        Coverage.known(allTokens.filterNot { lexicon.isName(it.text) }) { isKnownStatus(statuses[it]) }
+    }
 
     LazyColumn(
         state = listState,
@@ -414,7 +490,7 @@ private fun ChapterPage(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
                 )
-                if (!preWords.isNullOrEmpty()) {
+                if (preWords.isNotEmpty()) {
                     PreReadingCard(
                         model = model,
                         chapter = chapter,

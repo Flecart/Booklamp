@@ -6,35 +6,49 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.flecart.reading.data.repo.AppGraph
 import dev.flecart.reading.data.repo.ChapterRef
+import dev.flecart.reading.data.repo.NetworkHint
 import dev.flecart.reading.data.repo.ReadingPosition
-import dev.flecart.reading.model.Lexicon
 import dev.flecart.reading.model.Token
 import dev.flecart.reading.model.WordStatus
+import dev.flecart.reading.text.BookLexicon
 import dev.flecart.reading.text.Segmenter
 import dev.flecart.reading.text.Sentences
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** A chapter with every paragraph already segmented. Immutable, safe to cache. */
+/** A chapter with every paragraph segmented by [lexicon]. Immutable, safe to cache. */
 internal class LoadedChapter(
     val index: Int,
     val title: String,
     val paragraphs: List<String>,
     val tokens: List<List<Token>>,
+    val lexicon: BookLexicon,
 ) {
     val distinctWords: Set<String> by lazy {
         tokens.asSequence().flatten().filter { it.isWord }.map { it.text }.toCollection(LinkedHashSet())
     }
+
+    /** [distinctWords] without book names (characters, places, sects), which are never vocabulary. */
+    val vocabulary: Set<String> by lazy { distinctWords.filterNotTo(LinkedHashSet()) { lexicon.isName(it) } }
 }
 
-/** The chapter on screen plus the paragraph to scroll to when it is first shown. */
-internal class OpenChapter(val chapter: LoadedChapter, val startParagraph: Int)
+/** True if [word] is one of the book's names (NAME/PLACE/GROUP terms). */
+internal fun BookLexicon.isName(word: String) = term(word)?.isName == true
+
+/**
+ * The chapter on screen plus the paragraph to scroll to when it is first shown. [visit] changes only when
+ * the user opens a chapter: re-segmenting after the book's terms change keeps it, so the page (and its
+ * scroll position) stays.
+ */
+internal class OpenChapter(val chapter: LoadedChapter, val startParagraph: Int, val visit: Int)
 
 internal fun isKnownStatus(s: WordStatus?) = s == WordStatus.KNOWN || s == WordStatus.IGNORED
 
@@ -59,7 +73,8 @@ internal class ReaderModel(
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var lexicon by mutableStateOf<Lexicon?>(null)
+    /** The dictionary plus this book's terms; replaced whenever the terms change. */
+    var lexicon by mutableStateOf<BookLexicon?>(null)
         private set
 
     /** Tone-marked pinyin of NEW words, filled lazily when pinyin mode is on. */
@@ -69,18 +84,23 @@ internal class ReaderModel(
     /** Paragraph currently at the top of the screen (updated immediately; saved debounced). */
     var currentParagraph = 0
 
-    private var lexiconLoad: Deferred<Result<Lexicon>>? = null
+    private var started = false
+    private val firstLexicon = CompletableDeferred<BookLexicon>()
+    private var visits = 0
     /** Loaded or in-flight chapters; concurrent requests for the same chapter share one segmentation. */
     private val cache = object : LinkedHashMap<Int, Deferred<Result<LoadedChapter>>>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Deferred<Result<LoadedChapter>>>?) = size > 4
     }
     private val encountered = HashSet<Int>()
     private var loadJob: Job? = null
+    /** Counts [show] calls, so only the newest load clears [loading]. */
+    private var loads = 0
 
     fun start() {
-        if (lexiconLoad != null) return
-        // Failures are carried in the Result so they surface as an error state instead of cancelling [scope].
-        lexiconLoad = scope.async { runCatching { graph.dictionary.lexicon() }.onSuccess { lexicon = it } }
+        if (started) return
+        started = true
+        graph.appScope.launch { runCatching { graph.bookLexicon.ensureMined(bookId) } }
+        watchTerms()
         scope.launch {
             try {
                 chapters = graph.library.chapters(bookId)
@@ -100,17 +120,60 @@ internal class ReaderModel(
         }
     }
 
+    /**
+     * Keeps [lexicon] in step with the book's terms. Any change after the first clears the chapter cache and
+     * re-segments the open chapter in place (same [OpenChapter.visit], same paragraph).
+     * A failure before the first lexicon surfaces through [load]; a later failure keeps the current one
+     * and the next change tries again.
+     */
+    private fun watchTerms() = scope.launch {
+        graph.bookLexicon.terms(bookId).distinctUntilChanged().collect {
+            val lex = try {
+                graph.bookLexicon.lexicon(bookId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                firstLexicon.completeExceptionally(e)
+                return@collect
+            }
+            lexicon = lex
+            if (!firstLexicon.complete(lex)) {
+                cache.clear()
+                val o = open
+                // A load in flight notices the new lexicon itself (see [show]).
+                if (o != null && loadJob?.isActive != true) show(o.chapter.index, currentParagraph, o.visit, save = false)
+            }
+        }
+    }
+
     fun openChapter(index: Int, paragraph: Int = 0, save: Boolean = true) {
         if (index !in chapters.indices) return
         open?.let { markEncountered(it.chapter) }
+        show(index, paragraph, ++visits, save)
+        discoverTerms(index)
+    }
+
+    /** AI pass over a chapter the user opened, in the background; silent, and skipped unless AI is reachable. */
+    private fun discoverTerms(index: Int) {
+        graph.appScope.launch {
+            runCatching {
+                if (graph.ai.status().hint == NetworkHint.OK) graph.bookLexicon.discoverWithAi(bookId, index)
+            }
+        }
+    }
+
+    private fun show(index: Int, paragraph: Int, visit: Int, save: Boolean) {
         loadJob?.cancel()
         loading = true
+        val generation = ++loads
         loadJob = scope.launch {
             try {
-                val ch = load(index)
+                var ch = load(index)
+                // The terms changed while segmenting (the cache was cleared): segment again.
+                while (ch.lexicon !== lexicon) ch = load(index)
                 val start = paragraph.coerceIn(0, (ch.paragraphs.size - 1).coerceAtLeast(0))
                 currentParagraph = start
-                open = OpenChapter(ch, start)
+                open = OpenChapter(ch, start, visit)
                 error = null
                 if (save) savePosition(index, start)
                 prefetch(index + 1)
@@ -119,7 +182,8 @@ internal class ReaderModel(
             } catch (e: Exception) {
                 error = "Could not load chapter ${index + 1}: ${e.message ?: e::class.java.simpleName}"
             } finally {
-                loading = false
+                // A cancelled load finishes after its replacement started: leave the flag to the newest one.
+                if (generation == loads) loading = false
             }
         }
     }
@@ -144,7 +208,7 @@ internal class ReaderModel(
     /** Records the chapter's distinct words as encountered, at most once per chapter visit of this screen. */
     fun markEncountered(chapter: LoadedChapter) {
         if (!encountered.add(chapter.index)) return
-        val words = chapter.distinctWords.toList()
+        val words = chapter.vocabulary.toList()
         if (words.isEmpty()) return
         graph.appScope.launch { runCatching { graph.words.recordEncounters(words) } }
     }
@@ -153,12 +217,11 @@ internal class ReaderModel(
         lookedUp.getOrPut(chapterIndex) { HashSet() } += word
     }
 
-    /** Dictionary words of [chapter] that are still NEW and were not looked up in it during this visit. */
+    /** Lexicon words (not names) of [chapter] that are still NEW and were not looked up in it during this visit. */
     fun unlookedNewWords(chapter: LoadedChapter, statuses: Map<String, WordStatus>): List<String> {
-        val lex = lexicon
         val seen = lookedUp[chapter.index].orEmpty()
-        return chapter.distinctWords.filter {
-            (statuses[it] ?: WordStatus.NEW) == WordStatus.NEW && it !in seen && (lex == null || lex.contains(it))
+        return chapter.vocabulary.filter {
+            (statuses[it] ?: WordStatus.NEW) == WordStatus.NEW && it !in seen && chapter.lexicon.contains(it)
         }
     }
 
@@ -183,15 +246,21 @@ internal class ReaderModel(
         graph.appScope.launch { runCatching { graph.library.savePosition(bookId, pos) } }
     }
 
-    /** Looks up pinyin (one batched query per chunk) for the NEW dictionary words of [chapter] that we don't have yet. */
+    /**
+     * Fills [pinyin] for the NEW lexicon words of [chapter] that we don't have yet: book terms (idioms, set
+     * phrases) from the term itself, dictionary words with one batched query per chunk. Names get none.
+     */
     fun ensurePinyin(chapter: LoadedChapter, statuses: Map<String, WordStatus>) {
-        val lex = lexicon ?: return
-        val wanted = chapter.distinctWords.filter {
+        val lex = chapter.lexicon
+        val wanted = chapter.vocabulary.filter {
             (statuses[it] ?: WordStatus.NEW) == WordStatus.NEW && lex.contains(it) && pinyinRequested.add(it)
         }
         if (wanted.isEmpty()) return
+        val (terms, dictWords) = wanted.partition { lex.term(it) != null }
+        pinyin.putAll(terms.mapNotNull { w -> lex.term(w)?.pinyin?.let { w to it } })
+        if (dictWords.isEmpty()) return
         scope.launch {
-            for (batch in wanted.chunked(200)) {
+            for (batch in dictWords.chunked(200)) {
                 val found = runCatching { graph.dictionary.lookupMany(batch) }.getOrNull()
                 if (found == null) {
                     pinyinRequested.removeAll(batch.toSet()) // retry on the next request
@@ -212,27 +281,18 @@ internal class ReaderModel(
         val pending = cache[index] ?: scope.async {
             runCatching {
                 val parsed = graph.library.chapter(bookId, index)
-                val lex = lexiconLoad!!.await().getOrThrow()
+                val lex = lexicon ?: firstLexicon.await()
                 val tokens = withContext(Dispatchers.Default) {
                     val seg = Segmenter(lex)
                     parsed.paragraphs.map { seg.segment(it) }
                 }
-                LoadedChapter(index, parsed.title, parsed.paragraphs, tokens)
+                LoadedChapter(index, parsed.title, parsed.paragraphs, tokens, lex)
             }
         }.also { cache[index] = it }
         val result = pending.await()
         if (result.isFailure && cache[index] === pending) cache.remove(index)
         return result.getOrThrow()
     }
-}
-
-/** The sentence (per [Sentences.split]) of [paragraph] that contains char offset [offset]; the paragraph if none. */
-internal fun sentenceAt(paragraph: String, offset: Int): String {
-    val spans = Sentences.split(paragraph)
-    val span = spans.firstOrNull { offset >= it.start && offset < it.end }
-        ?: spans.lastOrNull { it.start <= offset }
-        ?: return paragraph
-    return paragraph.substring(span.start, span.end)
 }
 
 /** The sentence span of [paragraph] containing [offset]; the whole paragraph if none. */

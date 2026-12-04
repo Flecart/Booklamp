@@ -82,9 +82,30 @@ class TutorProtocolTest {
         assertTrue(useIt.contains("恐怕 (kǒngpà): I'm afraid that"))
         val explain = TutorProtocol.explainSentenceSystem("他忽然笑了。", "")
         assertTrue(explain.contains("他忽然笑了。"))
+        assertTrue(explain.contains("HSK 4"))
         for (p in listOf(chapter, useIt, explain)) {
             assertTrue(!p.contains("{{") && !p.contains("<!--"))
         }
+    }
+
+    @Test fun explainChatSystemListsTheLearnersWords() {
+        val p = TutorProtocol.explainChatSystem(
+            sentence = "越之恒竟然不远万里来了。",
+            context = "前文。",
+            newWords = listOf("竟然", "不远万里"),
+            learningWords = listOf("来"),
+            names = listOf("越之恒"),
+            level = "5",
+        )
+        fun line(label: String) = p.lines().single { it.startsWith(label) }
+        assertTrue(line("New words").endsWith(": 竟然、不远万里"))
+        assertTrue(line("Learning words").endsWith(": 来"))
+        assertTrue(line("Names in this sentence").endsWith(": 越之恒"))
+        assertTrue(p.contains("HSK 5"))
+        assertTrue(p.contains("前文。"))
+        assertTrue(p.contains("全部解释"))
+        val none = TutorProtocol.explainChatSystem("好。", "", emptyList(), emptyList(), emptyList())
+        assertTrue(none.lines().single { it.startsWith("Names in this sentence") }.endsWith(": (none)"))
     }
 
     @Test fun streamingTextHidesProtocolFence() {

@@ -1,11 +1,10 @@
 package dev.flecart.reading.feature.reader
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -15,9 +14,7 @@ import androidx.compose.ui.unit.sp
 import dev.flecart.reading.ui.ReaderPrefs
 import org.junit.Before
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,7 +22,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.flecart.reading.data.repo.AiStatus
 import dev.flecart.reading.data.repo.NetworkHint
@@ -65,48 +61,21 @@ class ReaderScreenTest {
     )): Long = fake.seedBook("测试书", chapters)
 
     private fun open(bookId: Long) {
-        rule.setContent {
-            ShudengTheme(dark = false) {
-                CompositionLocalProvider(LocalAppGraph provides fake) {
-                    ReaderScreen(bookId = bookId, onBack = {}, onChapterTalk = { b, c -> talk = b to c })
-                }
-            }
-        }
+        rule.setReader(fake, bookId, onChapterTalk = { b, c -> talk = b to c })
         waitForTag(ReaderTags.paragraph(0))
     }
 
-    private fun waitForTag(tag: String) = rule.waitUntil(10_000) {
-        rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
-    }
+    private fun waitForTag(tag: String) = rule.waitForTag(tag)
+    private fun layoutOf(index: Int) = rule.layoutOf(index)
+    private fun dotted(index: Int) = rule.dotted(index)
+    private fun tinted(index: Int) = rule.tinted(index)
 
-    /** Taps (or long-presses) the first char of [word] inside paragraph [index], using the real text layout. */
-    private fun ComposeContentTestRule.touchWord(index: Int, word: String, long: Boolean = false, last: Boolean = false) {
-        val node = onNodeWithTag(ReaderTags.paragraph(index))
-        val layout = layoutOf(index)
-        val text = layout.layoutInput.text.text
-        val at = if (last) text.lastIndexOf(word) else text.indexOf(word)
-        assertTrue("'$word' not in paragraph $index", at >= 0)
-        val center = layout.getBoundingBox(at).center
-        node.performTouchInput { if (long) longClick(center) else click(center) }
-    }
-
-    private fun layoutOf(index: Int): TextLayoutResult {
-        val results = mutableListOf<TextLayoutResult>()
-        rule.onNodeWithTag(ReaderTags.paragraph(index)).fetchSemanticsNode()
-            .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
-        return results.first()
-    }
+    /** Taps the scrim above the sheet (its centre may be covered by a tall sheet). */
+    private fun dismissSheet() =
+        rule.onNodeWithContentDescription("Close sheet").performTouchInput { click(Offset(centerX, top + 20f)) }
 
     private fun inSheet(text: String) = hasText(text, substring = true) and hasAnyAncestor(hasTestTag(ReaderTags.WORD_SHEET))
     private fun inParagraph(i: Int, text: String) = hasText(text) and hasAnyAncestor(hasTestTag(ReaderTags.paragraph(i)))
-
-    private fun dotted(index: Int): List<String> =
-        rule.onNodeWithTag(ReaderTags.paragraph(index)).fetchSemanticsNode().config.getOrNull(DottedWordsKey)
-            .orEmpty().split(',').filter { it.isNotEmpty() }
-
-    private fun tinted(index: Int): List<String> =
-        rule.onNodeWithTag(ReaderTags.paragraph(index)).fetchSemanticsNode().config.getOrNull(TintedWordsKey)
-            .orEmpty().split(',').filter { it.isNotEmpty() }
 
     @Test fun rendersSeededChapterText() {
         open(seed())
@@ -236,13 +205,7 @@ class ReaderScreenTest {
         val paragraphs = List(80) { "第${it}段：她坐在酒楼大堂，我们今天没想到她竟然在这里。" }
         val id = seed(listOf(ParsedChapter(0, "第1章", listOf(p0)), ParsedChapter(1, "第2章", paragraphs)))
         fake.positions[id] = ReadingPosition(1, 40)
-        rule.setContent {
-            ShudengTheme(dark = false) {
-                CompositionLocalProvider(LocalAppGraph provides fake) {
-                    ReaderScreen(bookId = id, onBack = {}, onChapterTalk = { _, _ -> })
-                }
-            }
-        }
+        rule.setReader(fake, id)
         waitForTag(ReaderTags.paragraph(40))
         assertTrue(rule.onAllNodesWithTag(ReaderTags.paragraph(0)).fetchSemanticsNodes().isEmpty())
         rule.onNodeWithTag(ReaderTags.LIST).performScrollToNode(hasTestTag(ReaderTags.paragraph(70)))
@@ -275,11 +238,7 @@ class ReaderScreenTest {
         ReaderPrefs.write(context, ReaderPrefs.Values(fontSp = 20, pinyinUnknown = true))
         fake.wordStatus.value = mapOf("酒楼" to WordStatus.KNOWN)
         val id = fake.seedBook("书", listOf(ParsedChapter(0, "第1章", listOf(p1))))
-        rule.setContent {
-            ShudengTheme(dark = false) {
-                CompositionLocalProvider(LocalAppGraph provides fake) { ReaderScreen(bookId = id, onBack = {}, onChapterTalk = { _, _ -> }) }
-            }
-        }
+        rule.setReader(fake, id)
         rule.waitUntil(10_000) { rule.onAllNodes(inParagraph(0, "jìng rán")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Hide pinyin 隐藏拼音").assertExists()
     }
@@ -347,7 +306,7 @@ class ReaderScreenTest {
         open(seed())
         rule.touchWord(1, "竟然")
         waitForTag(ReaderTags.WORD_SHEET)
-        rule.onNodeWithContentDescription("Close sheet").performClick() // scrim: dismiss without changing the status
+        dismissSheet() // without changing the status
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.WORD_SHEET).fetchSemanticsNodes().isEmpty() }
         rule.onNodeWithTag(ReaderTags.LIST).performScrollToNode(hasTestTag(ReaderTags.KNOW_REST))
         rule.onNodeWithTag(ReaderTags.COVERAGE).assertExists()
@@ -376,7 +335,7 @@ class ReaderScreenTest {
         waitForTag(ReaderTags.paragraph(1))
         rule.touchWord(1, "竟然")
         waitForTag(ReaderTags.WORD_SHEET)
-        rule.onNodeWithContentDescription("Close sheet").performClick()
+        dismissSheet()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.WORD_SHEET).fetchSemanticsNodes().isEmpty() }
         // Like leaving for the chapter tutor and coming back: the screen is rebuilt from saved state.
         tester.emulateSavedInstanceStateRestore()
