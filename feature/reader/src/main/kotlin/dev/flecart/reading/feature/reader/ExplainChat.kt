@@ -132,12 +132,16 @@ internal class ExplainChat(
 
     private fun request() {
         _ui.update { it.copy(streamed = "", error = null) }
+        val turns = _ui.value.transcript.size
         scope.launch {
             val result = try {
                 val sys = systemPrompt ?: system().also { systemPrompt = it }
                 graph.ai.complete(sys, explainWindow(_ui.value.transcript)) { partial ->
-                    // Ignore a late partial that arrives after the reply was already settled.
-                    _ui.update { if (it.streamed == null) it else it.copy(streamed = TutorProtocol.streamingText(partial)) }
+                    // Ignore a late partial: the reply was already settled, or it belongs to an earlier turn.
+                    _ui.update {
+                        if (it.streamed == null || it.transcript.size != turns) it
+                        else it.copy(streamed = TutorProtocol.streamingText(partial))
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

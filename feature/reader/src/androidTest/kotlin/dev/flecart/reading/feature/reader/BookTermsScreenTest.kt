@@ -83,6 +83,15 @@ class BookTermsScreenTest {
         assertTrue(fake.lookups.none { it.first == "越之恒" })
     }
 
+    @Test fun nameThatIsAlsoADictionaryWordShowsTheTermNotTheDictionary() {
+        open(seed(listOf(BookTerm("酒楼", TermKind.PLACE, TermSource.AI, "Jiǔ Lóu", "the inn of the story"))))
+        rule.touchWord(0, "楼")
+        rule.waitForTag(ReaderTags.WORD_TERM_KIND)
+        rule.onNode(inSheet("the inn of the story")).assertExists()
+        rule.onNode(inSheet("Jiǔ Lóu")).assertExists()
+        assertTrue(rule.onAllNodes(inSheet("tavern")).fetchSemanticsNodes().isEmpty())
+    }
+
     @Test fun idiomKeepsAddToReviewAndShowsItsGloss() {
         val id = seed(listOf(idiom))
         open(id)

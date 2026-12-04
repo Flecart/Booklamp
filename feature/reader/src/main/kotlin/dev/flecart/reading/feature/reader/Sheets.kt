@@ -110,7 +110,8 @@ internal fun WordSheet(
                 .padding(bottom = 24.dp)
                 .testTag(ReaderTags.WORD_SHEET),
         ) {
-            val list = entries
+            // A name that is also a common word (e.g. 可) shows the term, not the dictionary senses.
+            val list = if (isName) emptyList() else entries
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(selection.word, fontSize = 36.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(8.dp))
