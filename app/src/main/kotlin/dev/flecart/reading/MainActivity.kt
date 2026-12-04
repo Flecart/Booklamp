@@ -31,6 +31,9 @@ import dev.flecart.reading.feature.reader.ReaderScreen
 import dev.flecart.reading.feature.review.ReviewScreen
 import dev.flecart.reading.feature.settings.SettingsScreen
 import dev.flecart.reading.feature.stats.StatsScreen
+import dev.flecart.reading.feature.tutor.ChapterTalkScreen
+import dev.flecart.reading.feature.tutor.PlacementScreen
+import dev.flecart.reading.feature.tutor.PlacementState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,6 +57,10 @@ fun AppNav(openUri: Uri? = null) {
     val graph = LocalAppGraph.current
     val context = LocalContext.current
     // "Open with 书灯" on an .epub file: import it, then jump to the reader.
+    // First launch: calibrate known words before the reader paints everything as "new".
+    LaunchedEffect(Unit) {
+        if (openUri == null && !PlacementState.isDone(context)) nav.navigate("placement")
+    }
     LaunchedEffect(openUri) {
         if (openUri == null) return@LaunchedEffect
         // Import in the app-lifetime scope so leaving/recomposing cannot cancel it half-way.
@@ -90,10 +97,21 @@ fun AppNav(openUri: Uri? = null) {
                     onChapterTalk = { b, c -> nav.navigate("tutor/$b/$c") },
                 )
             }
-            composable("tutor/{bookId}/{chapter}") { Text("Chapter talk (Wave 3)") }
+            composable(
+                "tutor/{bookId}/{chapter}",
+                arguments = listOf(navArgument("bookId") { type = NavType.LongType }, navArgument("chapter") { type = NavType.IntType }),
+            ) {
+                ChapterTalkScreen(it.arguments!!.getLong("bookId"), it.arguments!!.getInt("chapter"), onBack = { nav.popBackStack() })
+            }
+            composable("placement") {
+                PlacementScreen(onDone = {
+                    PlacementState.setDone(context)
+                    nav.navigate("library") { popUpTo(0); launchSingleTop = true }
+                })
+            }
             composable("review") { ReviewScreen(onDone = { nav.popBackStack() }) }
             composable("stats") { StatsScreen() }
-            composable("settings") { SettingsScreen() }
+            composable("settings") { SettingsScreen(onRedoPlacement = { nav.navigate("placement") }) }
         }
     }
 }

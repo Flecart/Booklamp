@@ -5,9 +5,10 @@ import androidx.compose.ui.platform.LocalContext
 import dev.flecart.reading.data.repo.AiStatus
 import dev.flecart.reading.ui.LocalAppGraph
 
-/** CONTRACT (frozen entry point): AxonHub base URL, API key, model, max tokens, "Test connection". */
+/** CONTRACT (frozen entry point): AxonHub base URL, API key, model, max tokens, "Test connection".
+ *  Wave 3: [onRedoPlacement] opens the vocabulary placement check; backup export/import live here too. */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(onRedoPlacement: () -> Unit = {}) {
     val context = LocalContext.current
     val opener = LocalVpnSettingsOpener.current
     SettingsContent(graph = LocalAppGraph.current, onOpenVpn = { opener(context) })

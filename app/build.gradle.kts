@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":feature:review"))
     implementation(project(":feature:stats"))
     implementation(project(":feature:settings"))
+    implementation(project(":feature:tutor"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
