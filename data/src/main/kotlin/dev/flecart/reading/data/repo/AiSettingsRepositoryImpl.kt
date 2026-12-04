@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -71,12 +72,13 @@ class AiSettingsRepositoryImpl(
     private val cipher: KeystoreCipher = KeystoreCipher(),
 ) : AiSettingsRepository {
 
+    // The listener only signals; decryption happens on IO, not on the main thread that delivers prefs callbacks.
     override fun config(): Flow<AiConfig?> = callbackFlow {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(read()) }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
         prefs.registerOnSharedPreferenceChangeListener(listener)
-        trySend(read())
+        trySend(Unit)
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }.conflate().distinctUntilChanged().flowOn(Dispatchers.IO)
+    }.conflate().map { read() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     override suspend fun save(config: AiConfig) = withContext(Dispatchers.IO) {
         val enc = cipher.encrypt(config.apiKey)
