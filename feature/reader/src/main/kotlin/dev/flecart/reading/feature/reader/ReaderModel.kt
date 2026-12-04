@@ -47,6 +47,9 @@ internal class ReaderModel(
     val graph: AppGraph,
     val bookId: Long,
     private val scope: CoroutineScope,
+    /** Words the user looked up, per chapter index. Owned by the screen's saved state so it survives
+     *  navigating to the tutor and back (the contract has no query for persisted lookups). */
+    private val lookedUp: MutableMap<Int, HashSet<String>> = HashMap(),
 ) {
     var chapters by mutableStateOf<List<ChapterRef>>(emptyList())
         private set
@@ -72,8 +75,6 @@ internal class ReaderModel(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Deferred<Result<LoadedChapter>>>?) = size > 4
     }
     private val encountered = HashSet<Int>()
-    /** Words the user looked up, per chapter index, during this screen visit. */
-    private val lookedUp = HashMap<Int, MutableSet<String>>()
     private var loadJob: Job? = null
 
     fun start() {

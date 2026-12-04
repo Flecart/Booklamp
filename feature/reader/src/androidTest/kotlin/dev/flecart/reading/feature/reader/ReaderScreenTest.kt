@@ -345,6 +345,29 @@ class ReaderScreenTest {
         assertEquals(null, s["这"])
     }
 
+    @Test fun knowTheRestRemembersLookupsAcrossStateRestore() {
+        fake.wordStatus.value = mapOf("她" to WordStatus.LEARNING)
+        val id = seed()
+        val tester = androidx.compose.ui.test.junit4.StateRestorationTester(rule)
+        tester.setContent {
+            ShudengTheme(dark = false) {
+                CompositionLocalProvider(LocalAppGraph provides fake) { ReaderScreen(bookId = id, onBack = {}, onChapterTalk = { _, _ -> }) }
+            }
+        }
+        waitForTag(ReaderTags.paragraph(1))
+        rule.touchWord(1, "竟然")
+        waitForTag(ReaderTags.WORD_SHEET)
+        rule.onNodeWithContentDescription("Close sheet").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.WORD_SHEET).fetchSemanticsNodes().isEmpty() }
+        // Like leaving for the chapter tutor and coming back: the screen is rebuilt from saved state.
+        tester.emulateSavedInstanceStateRestore()
+        waitForTag(ReaderTags.paragraph(1))
+        rule.onNodeWithTag(ReaderTags.LIST).performScrollToNode(hasTestTag(ReaderTags.KNOW_REST))
+        rule.onNodeWithTag(ReaderTags.KNOW_REST).performClick()
+        waitForTag(ReaderTags.KNOW_REST_DIALOG)
+        rule.onNodeWithText("Mark 7 new words", substring = true).assertExists()
+    }
+
     @Test fun coverageLineReflectsKnownWords() {
         // Ch.2 "自己一人。" -> words 自己, 一, 人; one of three known.
         fake.wordStatus.value = mapOf("自己" to WordStatus.KNOWN)

@@ -160,7 +160,8 @@ internal fun ReaderContent(
     onChapterTalk: (bookId: Long, chapterIndex: Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val model = remember(graph, bookId) { ReaderModel(graph, bookId, scope) }
+    val lookedUp = rememberSaveable(bookId) { HashMap<Int, HashSet<String>>() }
+    val model = remember(graph, bookId) { ReaderModel(graph, bookId, scope, lookedUp) }
     LaunchedEffect(model) { model.start() }
     DisposableEffect(model) { onDispose { model.dispose() } }
 
