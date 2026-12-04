@@ -1,6 +1,7 @@
 package dev.flecart.reading.data.repo
 
 import dev.flecart.reading.model.AiConfig
+import dev.flecart.reading.model.BookTerm
 import dev.flecart.reading.model.CardType
 import dev.flecart.reading.model.ChatMessage
 import dev.flecart.reading.model.DictEntry
@@ -11,6 +12,7 @@ import dev.flecart.reading.model.Rating
 import dev.flecart.reading.model.SkillMap
 import dev.flecart.reading.model.SrsState
 import dev.flecart.reading.model.WordStatus
+import dev.flecart.reading.text.BookLexicon
 import kotlinx.coroutines.flow.Flow
 import java.io.InputStream
 
@@ -113,6 +115,22 @@ interface BackupRepository {
     suspend fun import(input: InputStream)
 }
 
+/**
+ * Wave 4: per-book lexicon (character names, places, sects, chengyu and set phrases the dictionary lacks).
+ * The reader and stats must segment a book with [lexicon] so they agree.
+ */
+interface BookLexiconRepository {
+    fun terms(bookId: Long): Flow<List<BookTerm>>
+    /** Dictionary + this book's current terms. Cheap after the first call per book (cache by bookId + terms). */
+    suspend fun lexicon(bookId: Long): BookLexicon
+    /** Offline: finds recurring names in the whole book once (no-op if already done for this book). Never throws. */
+    suspend fun ensureMined(bookId: Long)
+    /** AI pass over one chapter. Runs once per chapter after a success; a failed attempt may be retried.
+     *  Adds only terms that literally occur in the chapter. Returns how many terms were added;
+     *  failure (VPN off, not configured, bad reply) is a Result.failure, never a throw. */
+    suspend fun discoverWithAi(bookId: Long, chapterIndex: Int): Result<Int>
+}
+
 /** Manual DI container, created once in Application. */
 interface AppGraph {
     val library: LibraryRepository
@@ -123,6 +141,8 @@ interface AppGraph {
     val ai: AiGateway
     val tutor: TutorRepository
     val backup: BackupRepository
+    /** Wave 4. */
+    val bookLexicon: BookLexiconRepository
     /** App-lifetime scope for writes that must survive leaving a screen (position saves, status changes). */
     val appScope: kotlinx.coroutines.CoroutineScope
 }

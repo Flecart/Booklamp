@@ -31,3 +31,25 @@ interface Lexicon {
     /** Frequency rank, lower = more common; null if unknown. */
     fun frequencyRank(word: String): Int?
 }
+
+/** Wave 4: kinds of book-specific terms that the dictionary lacks. */
+enum class TermKind { NAME, PLACE, GROUP, IDIOM, TERM }
+
+/** Wave 4: where a book term came from: offline mining of repeated strings, or the AI chapter pass. */
+enum class TermSource { MINED, AI }
+
+/**
+ * Wave 4: a word specific to one book (character name, place, sect, chengyu or set phrase missing from
+ * the dictionary). Always at least 2 characters and literally present in the book's text.
+ * Names (NAME/PLACE/GROUP) are never "unknown words": no highlight, no cards, not in coverage.
+ */
+data class BookTerm(
+    val text: String,
+    val kind: TermKind,
+    val source: TermSource,
+    val pinyin: String? = null,
+    /** Short English gloss, e.g. "male lead, 彻天府 official" or "to travel a long way". */
+    val gloss: String? = null,
+) {
+    val isName: Boolean get() = kind == TermKind.NAME || kind == TermKind.PLACE || kind == TermKind.GROUP
+}

@@ -18,6 +18,8 @@ import dev.flecart.reading.data.repo.LibraryRepositoryImpl
 import dev.flecart.reading.data.repo.TutorRepository
 import dev.flecart.reading.data.repo.TutorRepositoryImpl
 import dev.flecart.reading.data.repo.WordRepository
+import dev.flecart.reading.data.repo.BookLexiconRepository
+import dev.flecart.reading.data.repo.BookLexiconRepositoryImpl
 import dev.flecart.reading.data.repo.WordRepositoryImpl
 
 /** CONTRACT (frozen): builds the real graph (Room DB "reading.db", cedict.db asset, Keystore-backed settings). */
@@ -44,6 +46,7 @@ object DataModule {
                 prefsNames = BackupRepositoryImpl.DEFAULT_PREFS,
                 closeDatabase = { db.close() },
             )
+            override val bookLexicon: BookLexiconRepository = BookLexiconRepositoryImpl(dictionary)
             override val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
         }
     }

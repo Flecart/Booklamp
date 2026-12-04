@@ -33,6 +33,12 @@ class FakeAppGraph : AppGraph {
     /** How many partial updates a streaming [ai] call reports before returning (the last one is the full text). */
     var aiStreamChunks: Int = 3
     var skill = SkillMap(emptyList())
+    /** Wave 4: per-book terms ([bookLexicon]); emit a new map to simulate mining / the AI pass finishing. */
+    val bookTerms = MutableStateFlow<Map<Long, List<BookTerm>>>(emptyMap())
+    /** What [BookLexiconRepository.discoverWithAi] finds for (bookId, chapterIndex); found terms are added to [bookTerms]. */
+    var aiTerms: (Long, Int) -> Result<List<BookTerm>> = { _, _ -> Result.success(emptyList()) }
+    val minedBooks = mutableListOf<Long>()
+    val aiPassCalls = mutableListOf<Pair<Long, Int>>()
     private var nextId = 1L
 
     /** Convenience: add a book with chapters; returns its id. */
@@ -157,6 +163,21 @@ class FakeAppGraph : AppGraph {
                 for (i in 1..n) onText(text.take(text.length * i / n))
             }
             return result
+        }
+    }
+
+    override val bookLexicon = object : BookLexiconRepository {
+        override fun terms(bookId: Long): Flow<List<BookTerm>> = bookTerms.map { it[bookId].orEmpty() }
+        override suspend fun lexicon(bookId: Long) = dev.flecart.reading.text.BookLexicon(dictionary.lexicon(), bookTerms.value[bookId].orEmpty())
+        override suspend fun ensureMined(bookId: Long) { minedBooks += bookId }
+        override suspend fun discoverWithAi(bookId: Long, chapterIndex: Int): Result<Int> {
+            aiPassCalls += bookId to chapterIndex
+            return aiTerms(bookId, chapterIndex).map { found ->
+                val old = bookTerms.value[bookId].orEmpty()
+                val new = found.filter { f -> old.none { it.text == f.text } }
+                bookTerms.value = bookTerms.value + (bookId to old + new)
+                new.size
+            }
         }
     }
 
