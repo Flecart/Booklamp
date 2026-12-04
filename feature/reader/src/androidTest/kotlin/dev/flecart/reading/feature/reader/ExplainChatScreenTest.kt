@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.flecart.reading.data.repo.AiGateway
@@ -108,31 +109,35 @@ class ExplainChatScreenTest {
         assertEquals("为什么不用居然？", sent.last().text)
     }
 
+    /**
+     * Like the real gateway, partials arrive on a background thread; this one pauses after the first until
+     * [release]. With [onlyFirstPartial], the rest of the text arrives only with the result (as when the last
+     * chunk and the end of the stream land together).
+     */
+    private fun pausingGraph(release: CountDownLatch, onlyFirstPartial: Boolean = false): AppGraph = object : AppGraph by fake {
+        override val ai = object : AiGateway {
+            override suspend fun status(config: AiConfig?) = fake.ai.status(config)
+            override suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)?) =
+                withContext(Dispatchers.IO) {
+                    var first = true
+                    fake.ai.complete(system, messages) { partial ->
+                        if (first || !onlyFirstPartial) onText?.invoke(partial)
+                        if (first) {
+                            first = false
+                            release.await(10, TimeUnit.SECONDS)
+                        }
+                    }
+                }
+        }
+    }
+
     @Test fun streamedPartialTextIsShownBeforeTheReplyEnds() {
         fake.aiReply = { _, _ -> Result.success("第一部分。第二部分。") }
         fake.aiStreamChunks = 2
         val release = CountDownLatch(1)
-        // Like the real gateway: partials arrive on a background thread. Pause after the first one.
-        val graph = object : AppGraph by fake {
-            override val ai = object : AiGateway {
-                override suspend fun status(config: AiConfig?) = fake.ai.status(config)
-                override suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)?) =
-                    withContext(Dispatchers.IO) {
-                        var first = true
-                        fake.ai.complete(system, messages) { partial ->
-                            onText?.invoke(partial)
-                            if (first) {
-                                first = false
-                                release.await(10, TimeUnit.SECONDS)
-                            }
-                        }
-                    }
-            }
-        }
-        open(graph)
+        open(pausingGraph(release))
         explain()
         rule.waitForTag(ReaderTags.EXPLAIN_STREAMING)
-        rule.onNodeWithTag(ReaderTags.EXPLAIN_STREAMING).assertExists()
         rule.onNodeWithText("第一部分。").assertExists()
         assertTrue(rule.onAllNodes(hasText("第二部分", substring = true)).fetchSemanticsNodes().isEmpty())
         assertTrue(rule.onAllNodesWithTag(ReaderTags.EXPLAIN_REPLY).fetchSemanticsNodes().isEmpty())
@@ -140,6 +145,31 @@ class ExplainChatScreenTest {
         rule.waitForTag(ReaderTags.EXPLAIN_REPLY)
         rule.onNodeWithText("第一部分。第二部分。").assertExists()
         assertTrue(rule.onAllNodesWithTag(ReaderTags.EXPLAIN_STREAMING).fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test fun longReplyKeepsTheNewestTextInView() {
+        fake.aiReply = { _, _ -> Result.success((1..60).joinToString("\n") { "第${it}行解释。" }) }
+        fake.aiStreamChunks = 2
+        val release = CountDownLatch(1)
+        open(pausingGraph(release, onlyFirstPartial = true))
+        explain()
+        rule.waitForTag(ReaderTags.EXPLAIN_STREAMING)
+        rule.waitForIdle()
+        assertEndsAboveChips(ReaderTags.EXPLAIN_STREAMING)
+        release.countDown()
+        rule.waitForTag(ReaderTags.EXPLAIN_REPLY)
+        rule.waitForIdle()
+        assertEndsAboveChips(ReaderTags.EXPLAIN_REPLY) // the last chunk, settled with the result, is followed too
+    }
+
+    /** The text tagged [tag] is scrolled so that its end sits just above the follow-up chips. */
+    private fun assertEndsAboveChips(tag: String) {
+        // Not boundsInRoot: that is clipped to the visible part of the scrolling sheet.
+        val text = rule.onNodeWithTag(tag).fetchSemanticsNode()
+        val textBottom = text.positionInRoot.y + text.size.height
+        val chipsTop = rule.onNodeWithTag(ReaderTags.explainChip(0)).fetchSemanticsNode().boundsInRoot.top
+        val gap = with(rule.density) { (chipsTop - textBottom).toDp() }
+        assertTrue("gap $gap", gap >= 0.dp && gap < 48.dp)
     }
 
     @Test fun promptListsNewAndLearningWordsAndNamesButNotKnownWords() {

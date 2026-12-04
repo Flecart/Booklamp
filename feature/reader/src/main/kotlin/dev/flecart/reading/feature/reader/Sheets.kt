@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -233,9 +234,13 @@ internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, lexico
     LaunchedEffect(chat) { if (selection.question != null) chat.start() }
     val ui by chat.ui.collectAsState()
     val scroll = rememberScrollState()
-    // Keep the newest text in view while a reply streams in.
-    val streaming = ui.streamed != null
-    LaunchedEffect(scroll.maxValue, streaming) { if (streaming) scroll.scrollTo(scroll.maxValue) }
+    // Keep the newest text in view as replies stream in, unless the learner has scrolled up to reread.
+    var lastMax by remember { mutableIntStateOf(0) }
+    LaunchedEffect(scroll.maxValue) {
+        val wasAtEnd = scroll.value >= lastMax
+        lastMax = scroll.maxValue
+        if (wasAtEnd) scroll.scrollTo(scroll.maxValue)
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().imePadding()) {
