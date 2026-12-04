@@ -13,9 +13,11 @@ Bring your own DRM-free EPUB: the app never downloads books or fetches websites.
 
 ## Screenshots
 
-| Placement | Reader | Word lookup | Explain | Review |
-|---|---|---|---|---|
-| ![Placement check](docs/screenshots/placement.png) | ![Reader](docs/screenshots/reader.png) | ![Word sheet](docs/screenshots/word.png) | ![Explain sentence](docs/screenshots/explain.png) | ![Review](docs/screenshots/review.png) |
+| Placement | Reader | Word lookup | Explain |
+|---|---|---|---|
+| ![Placement check](docs/screenshots/placement.png) | ![Reader: names and chengyu stay whole; unknown words in red](docs/screenshots/reader.png) | ![Word sheet for a sect name found by the AI pass](docs/screenshots/word.png) | ![Explain sentence: streamed reply with follow-up chips](docs/screenshots/explain.png) |
+
+The sample book in the screenshots is original text written for this README.
 
 ## Features
 
