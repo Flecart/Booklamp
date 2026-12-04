@@ -303,10 +303,19 @@ class SettingsScreenTest {
         rule.runOnIdle { assertEquals(24, ReaderPrefs.fontSp(context)) }
     }
 
-    @Test fun aboutShowsCredits() {
+    @Test fun aboutShowsLicensesAndCredits() {
         setScreen()
-        rule.onNodeWithText("CC-CEDICT · CC BY-SA 4.0").performScrollTo().assertIsDisplayed()
-        rule.onNodeWithText("FSRS · MIT").performScrollTo().assertIsDisplayed()
+        listOf(
+            "About & licenses · 关于",
+            "Source code · Apache License 2.0",
+            "CC-CEDICT · CC BY-SA 4.0",
+            "mdbg.net/chinese/dictionary?page=cc-cedict",
+            "CC BY-SA 4.0 license text",
+            "complete-hsk-vocabulary · MIT",
+            "jieba dict.txt · MIT",
+            "chinese-xinhua idiom.json · MIT",
+            "FSRS · MIT",
+        ).forEach { rule.onNodeWithText(it).performScrollTo().assertIsDisplayed() }
         rule.onNodeWithTag(Tags.VERSION).performScrollTo().assertTextContains("Version", substring = true)
     }
 }

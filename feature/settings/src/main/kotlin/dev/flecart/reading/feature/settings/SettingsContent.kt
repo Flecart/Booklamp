@@ -47,10 +47,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -354,20 +361,36 @@ internal fun appVersion(context: Context): String = try {
     "dev"
 }
 
-private data class Attribution(val name: String, val detail: String, val license: String)
+/** A third-party work the app ships or derives from; [url] is shown as a tappable link. */
+private data class Attribution(val name: String, val detail: String, val license: String, val url: String)
 
+/** Required credits for the bundled data (see NOTICE). CC BY-SA 4.0 requires naming CC-CEDICT/MDBG and linking the license. */
 private val attributions = listOf(
-    Attribution("CC-CEDICT", "Chinese–English dictionary, MDBG export (mdbg.net). The bundled dictionary is shared under the same license.", "CC BY-SA 4.0"),
-    Attribution("complete-hsk-vocabulary", "drkameleon/complete-hsk-vocabulary – HSK 3.0 (2021) levels", "MIT"),
-    Attribution("jieba dict.txt", "fxsjy/jieba – word frequency ranks", "MIT"),
-    Attribution("FSRS", "open-spaced-repetition – Free Spaced Repetition Scheduler", "MIT"),
+    Attribution("CC-CEDICT", "Chinese–English dictionary by MDBG. The bundled dictionary is derived from it and shared under the same license.",
+        "CC BY-SA 4.0", "https://www.mdbg.net/chinese/dictionary?page=cc-cedict"),
+    Attribution("complete-hsk-vocabulary", "drkameleon/complete-hsk-vocabulary – HSK 3.0 (2021) levels", "MIT",
+        "https://github.com/drkameleon/complete-hsk-vocabulary"),
+    Attribution("jieba dict.txt", "fxsjy/jieba – word frequency ranks", "MIT", "https://github.com/fxsjy/jieba"),
+    Attribution("chinese-xinhua idiom.json", "pwxcoo/chinese-xinhua – 成语 list", "MIT", "https://github.com/pwxcoo/chinese-xinhua"),
+    Attribution("FSRS", "open-spaced-repetition/py-fsrs – Free Spaced Repetition Scheduler (ported)", "MIT",
+        "https://github.com/open-spaced-repetition/py-fsrs"),
 )
+
+private const val CC_BY_SA_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+private const val APACHE_URL = "https://www.apache.org/licenses/LICENSE-2.0"
+
+/** [label] as a link to [url], in the theme's primary colour. */
+@Composable
+private fun linkText(label: String, url: String): AnnotatedString {
+    val style = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+    return buildAnnotatedString { withLink(LinkAnnotation.Url(url, style)) { append(label) } }
+}
 
 @Composable
 private fun AboutSection() {
     val context = LocalContext.current
     val version by produceState("…") { value = withContext(Dispatchers.IO) { appVersion(context) } }
-    SectionTitle("About · 关于")
+    SectionTitle("About & licenses · 关于")
     Row(verticalAlignment = Alignment.Bottom) {
         Text("书灯", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(8.dp))
@@ -377,12 +400,16 @@ private fun AboutSection() {
         style = MaterialTheme.typography.bodyMedium, lineHeight = 1.5.em)
     Text("Version $version", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag(Tags.VERSION))
+    Text("Source code · Apache License 2.0", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    Text(linkText("apache.org/licenses/LICENSE-2.0", APACHE_URL), style = MaterialTheme.typography.bodySmall)
     Spacer(Modifier.height(4.dp))
     Text("Data & credits", style = MaterialTheme.typography.labelLarge)
     attributions.forEach { a ->
         Column(Modifier.fillMaxWidth()) {
             Text("${a.name} · ${a.license}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(a.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 1.4.em)
+            Text(linkText(a.url.removePrefix("https://").removePrefix("www."), a.url), style = MaterialTheme.typography.bodySmall)
         }
     }
+    Text(linkText("CC BY-SA 4.0 license text", CC_BY_SA_URL), style = MaterialTheme.typography.bodySmall)
 }
