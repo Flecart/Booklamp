@@ -141,7 +141,7 @@ internal fun LearningDataSection(graph: AppGraph, onRedoPlacement: () -> Unit, s
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
-        if (uri != null) runExport { context.contentResolver.openOutputStream(uri) ?: throw IOException("Couldn't open the file") }
+        if (uri != null) runExport { context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Couldn't open the file") }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) pendingImport = { context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn't open the file") }
