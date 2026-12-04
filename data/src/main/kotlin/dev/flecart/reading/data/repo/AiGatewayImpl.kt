@@ -1,0 +1,74 @@
+package dev.flecart.reading.data.repo
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import dev.flecart.reading.ai.AiException
+import dev.flecart.reading.ai.ClaudeClient
+import dev.flecart.reading.model.AiConfig
+import dev.flecart.reading.model.ChatMessage
+import dev.flecart.reading.model.ProbeResult
+import kotlinx.coroutines.flow.first
+import okhttp3.OkHttpClient
+
+/** The subset of [ClaudeClient] the gateway needs (seam for tests). */
+interface AiBackend {
+    suspend fun probe(): ProbeResult
+    suspend fun complete(system: String, messages: List<ChatMessage>): Result<String>
+}
+
+class AiGatewayImpl(
+    private val settings: AiSettingsRepository,
+    private val vpnActive: () -> Boolean,
+    private val backendFor: (AiConfig) -> AiBackend,
+) : AiGateway {
+
+    override suspend fun status(): AiStatus {
+        val vpn = runCatching { vpnActive() }.getOrDefault(false)
+        val config = settings.config().first() ?: return AiStatus(NetworkHint.NOT_CONFIGURED, vpn, null)
+        val probe = runCatching { backendFor(config).probe() }
+            .getOrElse { ProbeResult.Unreachable(it.message ?: it.javaClass.simpleName) }
+        return AiStatus(hintFor(probe, vpn), vpn, probe)
+    }
+
+    override suspend fun complete(system: String, messages: List<ChatMessage>): Result<String> {
+        val config = settings.config().first()
+            ?: return Result.failure(AiException("AI is not configured: set the AxonHub URL and API key in Settings"))
+        return runCatching { backendFor(config).complete(system, messages) }.getOrElse { Result.failure(it) }
+    }
+
+    companion object {
+        fun hintFor(probe: ProbeResult, vpnActive: Boolean): NetworkHint = when (probe) {
+            ProbeResult.Ok -> NetworkHint.OK
+            is ProbeResult.Unreachable -> if (vpnActive) NetworkHint.VPN_ON_BUT_UNREACHABLE else NetworkHint.VPN_OFF
+            is ProbeResult.AuthFailed -> NetworkHint.AUTH_FAILED
+            is ProbeResult.BadResponse -> NetworkHint.OTHER_ERROR
+        }
+
+        fun isVpnActive(context: Context): Boolean {
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            val network = cm.activeNetwork ?: return false
+            return cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+
+        /** Production gateway backed by [ClaudeClient]; one client per distinct config, sharing an OkHttpClient. */
+        fun create(context: Context, settings: AiSettingsRepository): AiGatewayImpl {
+            val app = context.applicationContext
+            val http = OkHttpClient()
+            var cached: Pair<AiConfig, AiBackend>? = null
+            val factory: (AiConfig) -> AiBackend = { config ->
+                synchronized(http) {
+                    cached?.takeIf { it.first == config }?.second ?: run {
+                        val client = ClaudeClient(config, http)
+                        object : AiBackend {
+                            override suspend fun probe() = client.probe()
+                            override suspend fun complete(system: String, messages: List<ChatMessage>) =
+                                client.complete(system, messages)
+                        }.also { cached = config to it }
+                    }
+                }
+            }
+            return AiGatewayImpl(settings, { isVpnActive(app) }, factory)
+        }
+    }
+}
