@@ -1,5 +1,10 @@
 package dev.flecart.reading.feature.reader
 
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import dev.flecart.reading.ui.aiText
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -250,6 +255,7 @@ internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, lexico
                 Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth()
+                    .nestedScroll(StopAtTop)
                     .verticalScroll(scroll)
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 16.dp)
@@ -283,6 +289,18 @@ internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, lexico
             if (ui.transcript.isNotEmpty()) FollowUpBar(enabled = ui.canSend, onSend = chat::send)
         }
     }
+}
+
+/**
+ * Scrolling up past the top of the conversation stops there instead of dragging the sheet down,
+ * so reading back to the sentence never closes it. The handle, the scrim and Back still close it.
+ */
+private object StopAtTop : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        Offset(0f, available.y.coerceAtLeast(0f))
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
+        Velocity(0f, available.y.coerceAtLeast(0f))
 }
 
 @Composable
