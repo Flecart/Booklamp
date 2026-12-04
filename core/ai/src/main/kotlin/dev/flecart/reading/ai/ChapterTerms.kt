@@ -15,7 +15,8 @@ import kotlinx.serialization.json.JsonPrimitive
  */
 object ChapterTerms {
     private const val TEMPLATE = "chapter_terms"
-    private const val MIDDLE_DOT = '·'.code
+    /** Name separators novels use between the parts of a transliterated name: `·`, `・`, `‧` and `•`. */
+    private val NAME_DOTS = setOf(0x00B7, 0x30FB, 0x2027, 0x2022)
     private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
     private val FENCED = Regex("```[A-Za-z]*[ \\t]*\\r?\\n(.*?)```", RegexOption.DOT_MATCHES_ALL)
 
@@ -34,14 +35,17 @@ object ChapterTerms {
     /**
      * Parses the reply into terms (source = AI). Lenient: skips malformed items; never throws.
      *
-     * The `{"terms":[...]}` object (or a bare array) is taken from the first fenced block that holds one,
-     * else from the span between the first `{` and the last `}` of the reply. A reply cut off mid-array
-     * still yields the items before the cut. Each item needs a `text` of at least 2 Han characters and
-     * nothing else except the middle dot `·`; unknown or missing kinds become [TermKind.TERM], blank
-     * pinyin or gloss become null, and only the first item with a given text is kept.
+     * The `{"terms":[...]}` object (or a bare array) is taken from the first fenced block that yields at
+     * least one valid term, else from the span between the first `{` and the last `}` of the reply. A reply
+     * cut off mid-array still yields the items before the cut. Each item needs a `text` of at least 2 Han
+     * characters that starts and ends with one and holds nothing else except name dots (`·`, `・`, `‧`, `•`,
+     * kept as written); unknown or missing kinds become [TermKind.TERM], blank pinyin or gloss become null,
+     * and only the first item with a given text is kept.
      */
-    fun parse(reply: String): List<BookTerm> {
-        val items = candidates(reply).firstNotNullOfOrNull(::termsArray) ?: return emptyList()
+    fun parse(reply: String): List<BookTerm> =
+        candidates(reply).mapNotNull(::termsArray).map(::toTerms).firstOrNull { it.isNotEmpty() } ?: emptyList()
+
+    private fun toTerms(items: JsonArray): List<BookTerm> {
         val seen = HashSet<String>()
         return items.mapNotNull(::toTerm).filter { seen.add(it.text) }
     }
@@ -78,7 +82,9 @@ object ChapterTerms {
 
     private fun isTermText(text: String): Boolean {
         val codePoints = text.codePoints().toArray()
-        val han = codePoints.count { Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN }
-        return han >= 2 && han + codePoints.count { it == MIDDLE_DOT } == codePoints.size
+        fun isHan(cp: Int) = Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN
+        val han = codePoints.count(::isHan)
+        return han >= 2 && isHan(codePoints.first()) && isHan(codePoints.last()) &&
+            han + codePoints.count { it in NAME_DOTS } == codePoints.size
     }
 }

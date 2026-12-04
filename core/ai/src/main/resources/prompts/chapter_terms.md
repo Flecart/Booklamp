@@ -29,7 +29,7 @@ Each term has a `kind`:
 
 ### Rules
 - Copy every `text` EXACTLY as it appears in the chapter: same characters, simplified or traditional as written. Never invent, correct or normalise a string.
-- At least 2 characters. Only Chinese characters (and · inside transliterated names). No punctuation.
+- At least 2 characters. Only Chinese characters (and a name dot such as · or ・ inside transliterated names, copied as written). No other punctuation.
 - Skip common words and ordinary compounds a dictionary already has (e.g. 修炼, 师父, 突然, 鲜血). Skip anything in the known terms above.
 - Names in their full form as written. List a commonly used short form (e.g. a given name alone) separately only if the chapter uses it on its own.
 - Prefer recall for names and idioms: when unsure whether one is in the dictionary, include it. Be stricter with `term`.

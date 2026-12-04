@@ -215,6 +215,7 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(bd.export_lexicon_tsv(out, tsv, 1, with_hsk=True), 2)
             self.assertEqual(bd.export_lexicon_tsv(out, tsv, 1), 1)
             pin = os.path.join(d, "pin.tsv")
+            # The limit exceeds the fixture's row count, so the stride sample keeps every row (我们 included).
             self.assertGreaterEqual(bd.export_pinyin_tsv(out, pin, 100), 3)
             with open(pin, encoding="utf-8") as f:
                 self.assertIn("wo3 men5\twǒ men", f.read())

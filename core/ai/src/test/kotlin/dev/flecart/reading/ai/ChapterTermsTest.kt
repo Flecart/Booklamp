@@ -48,6 +48,11 @@ class ChapterTermsTest {
         assertEquals(listOf(name, idiom), ChapterTerms.parse(reply))
     }
 
+    @Test fun skipsFencesWhoseItemsAreAllInvalid() {
+        val reply = "${fence}json\n[1,2]\n$fence\n${fence}json\n{\"terms\":[{\"text\":\"x\"}]}\n$fence\n${fence}json\n$body\n$fence"
+        assertEquals(listOf(name, idiom), ChapterTerms.parse(reply))
+    }
+
     @Test fun acceptsBareArray() {
         assertEquals(listOf(BookTerm("彻天府", TermKind.GROUP, TermSource.AI)),
             ChapterTerms.parse("${fence}json\n[{\"text\":\"彻天府\",\"kind\":\"group\"}]\n$fence"))
@@ -82,10 +87,12 @@ class ChapterTermsTest {
     @Test fun dropsInvalidTextAndKeepsFirstDuplicate() {
         val terms = ChapterTerms.parse(
             """{"terms":[{"text":"越"},{"text":"越之恒","gloss":"first"},{"text":"越之恒","gloss":"second"},
-               {"text":"越之恒。"},{"text":"Yue之恒"},{"text":"越 之恒"},{"text":"·越"},{"text":12},{"kind":"name"},
-               "越之恒", null, ["越之恒"],{"text":"约翰·史密斯","kind":"name"},{"text":"𠀀𠀁"}]}""",
+               {"text":"越之恒。"},{"text":"Yue之恒"},{"text":"越 之恒"},{"text":"·越"},{"text":"·越之恒"},{"text":"越之恒·"},
+               {"text":"约翰.史密斯"},{"text":12},{"kind":"name"},
+               "越之恒", null, ["越之恒"],{"text":"约翰·史密斯","kind":"name"},{"text":"𠀀𠀁"},
+               {"text":"玛丽・安"},{"text":"玛丽‧安"},{"text":"玛丽•安"}]}""",
         )
-        assertEquals(listOf("越之恒", "约翰·史密斯", "𠀀𠀁"), terms.map { it.text })
+        assertEquals(listOf("越之恒", "约翰·史密斯", "𠀀𠀁", "玛丽・安", "玛丽‧安", "玛丽•安"), terms.map { it.text })
         assertEquals("first", terms[0].gloss)
     }
 
