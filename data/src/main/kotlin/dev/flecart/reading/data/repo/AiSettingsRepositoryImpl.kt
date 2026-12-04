@@ -23,7 +23,9 @@ import javax.crypto.spec.GCMParameterSpec
 /** AES-256/GCM with a non-exportable key in the AndroidKeyStore. Output: Base64(iv || ciphertext+tag). */
 class KeystoreCipher(private val alias: String = DEFAULT_ALIAS) {
 
-    private fun key(): SecretKey {
+    private fun key(): SecretKey = synchronized(LOCK) { keyLocked() }
+
+    private fun keyLocked(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (ks.getKey(alias, null) as? SecretKey)?.let { return it }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -58,6 +60,7 @@ class KeystoreCipher(private val alias: String = DEFAULT_ALIAS) {
     }
 
     companion object {
+        private val LOCK = Any()
         const val DEFAULT_ALIAS = "shudeng_ai_api_key"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"

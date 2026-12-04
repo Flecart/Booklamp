@@ -16,6 +16,7 @@ android {
 }
 dependencies {
     implementation(project(":data"))
+    implementation(project(":ui"))
     implementation(project(":feature:settings"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

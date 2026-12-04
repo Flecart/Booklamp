@@ -1,10 +1,17 @@
 package dev.flecart.reading
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import dev.flecart.reading.ui.LocalAppGraph
+import dev.flecart.reading.ui.ShudengTheme
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -27,15 +34,34 @@ import dev.flecart.reading.feature.stats.StatsScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { AppNav() } }
+        val graph = (application as ReadingApp).graph
+        val openUri: Uri? = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data
+        setContent {
+            ShudengTheme {
+                CompositionLocalProvider(LocalAppGraph provides graph) { AppNav(openUri) }
+            }
+        }
     }
 }
 
 private val tabs = listOf("library" to "书架", "review" to "复习", "stats" to "统计", "settings" to "设置")
 
 @Composable
-fun AppNav() {
+fun AppNav(openUri: Uri? = null) {
     val nav = rememberNavController()
+    val graph = LocalAppGraph.current
+    val context = LocalContext.current
+    // "Open with 书灯" on an .epub file: import it, then jump to the reader.
+    LaunchedEffect(openUri) {
+        if (openUri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(openUri)!!.use {
+                    graph.library.importEpub(it, openUri.lastPathSegment ?: "book.epub")
+                }
+            }.onSuccess { nav.navigate("reader/$it") }
+                .onFailure { Toast.makeText(context, "Could not open EPUB: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     Scaffold(bottomBar = {

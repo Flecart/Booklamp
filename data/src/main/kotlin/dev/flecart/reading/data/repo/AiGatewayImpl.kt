@@ -26,15 +26,26 @@ class AiGatewayImpl(
     override suspend fun status(): AiStatus {
         val vpn = runCatching { vpnActive() }.getOrDefault(false)
         val config = settings.config().first() ?: return AiStatus(NetworkHint.NOT_CONFIGURED, vpn, null)
-        val probe = runCatching { backendFor(config).probe() }
-            .getOrElse { ProbeResult.Unreachable(it.message ?: it.javaClass.simpleName) }
+        val probe = try {
+            backendFor(config).probe()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ProbeResult.Unreachable(e.message ?: e.javaClass.simpleName)
+        }
         return AiStatus(hintFor(probe, vpn), vpn, probe)
     }
 
     override suspend fun complete(system: String, messages: List<ChatMessage>): Result<String> {
         val config = settings.config().first()
             ?: return Result.failure(AiException("AI is not configured: set the AxonHub URL and API key in Settings"))
-        return runCatching { backendFor(config).complete(system, messages) }.getOrElse { Result.failure(it) }
+        return try {
+            backendFor(config).complete(system, messages)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     companion object {

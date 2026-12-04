@@ -8,5 +8,5 @@ dependencyResolutionManagement {
 rootProject.name = "reading-app"
 include(":app")
 include(":core:model", ":core:epub", ":core:text", ":core:srs", ":core:ai")
-include(":data")
+include(":data", ":ui")
 include(":feature:reader", ":feature:review", ":feature:stats", ":feature:settings")

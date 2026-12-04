@@ -22,6 +22,7 @@ android {
 }
 dependencies {
     implementation(project(":data"))
+    implementation(project(":ui"))
     implementation(project(":feature:reader"))
     implementation(project(":feature:review"))
     implementation(project(":feature:stats"))
@@ -37,5 +38,9 @@ dependencies {
     androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.coroutines.test)
     debugImplementation(libs.compose.ui.test.manifest)
 }
+
+// Generated sample book (gitignored) is exposed to instrumentation tests when present.
+android.sourceSets["androidTest"].assets.srcDir("$rootDir/out")

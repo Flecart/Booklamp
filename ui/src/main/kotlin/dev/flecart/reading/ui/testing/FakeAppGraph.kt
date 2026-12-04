@@ -1,0 +1,114 @@
+package dev.flecart.reading.ui.testing
+
+import dev.flecart.reading.data.repo.*
+import dev.flecart.reading.model.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import java.io.InputStream
+
+/**
+ * In-memory AppGraph for Compose UI tests and previews. Deterministic, no Android services.
+ * Seed it via the public fields before composing. Cards are scheduled with a trivial rule
+ * (AGAIN = +1 min, else +rating days), not FSRS.
+ */
+class FakeAppGraph : AppGraph {
+    val lexiconWords = mutableMapOf(
+        "我们" to 50, "今天" to 120, "没想到" to 900, "自己" to 60, "酒楼" to 15000, "竟然" to 2500,
+        "她" to 10, "坐" to 400, "在" to 5, "大堂" to 9000, "目送" to 20000, "一" to 2, "人" to 20,
+    )
+    val dict = mutableMapOf(
+        "没想到" to listOf(DictEntry("沒想到", "没想到", "méi xiǎng dào", "mei2 xiang3 dao4", listOf("didn't expect"), 4, 900)),
+        "竟然" to listOf(DictEntry("竟然", "竟然", "jìng rán", "jing4 ran2", listOf("unexpectedly", "to one's surprise"), 4, 2500)),
+        "酒楼" to listOf(DictEntry("酒樓", "酒楼", "jiǔ lóu", "jiu3 lou2", listOf("restaurant", "tavern"), null, 15000)),
+    )
+    val books = MutableStateFlow<List<BookSummary>>(emptyList())
+    val chapterTexts = mutableMapOf<Long, List<ParsedChapter>>()
+    val positions = mutableMapOf<Long, ReadingPosition>()
+    val wordStatus = MutableStateFlow<Map<String, WordStatus>>(emptyMap())
+    val cardList = MutableStateFlow<List<Card>>(emptyList())
+    val aiConfig = MutableStateFlow<AiConfig?>(null)
+    var aiStatus = AiStatus(NetworkHint.NOT_CONFIGURED, vpnActive = false, probe = null)
+    var aiReply: (String, List<ChatMessage>) -> Result<String> = { _, _ -> Result.success("好的。") }
+    var skill = SkillMap(emptyList())
+    private var nextId = 1L
+
+    /** Convenience: add a book with chapters; returns its id. */
+    fun seedBook(title: String, chapters: List<ParsedChapter>): Long {
+        val id = nextId++
+        chapterTexts[id] = chapters
+        books.value = books.value + BookSummary(id, title, "作者", null, chapters.size, 0, null)
+        return id
+    }
+
+    override val library = object : LibraryRepository {
+        override fun books(): Flow<List<BookSummary>> = books
+        override suspend fun importEpub(input: InputStream, displayName: String): Long =
+            seedBook(displayName.removeSuffix(".epub"), listOf(ParsedChapter(0, "第1章", listOf("她坐在酒楼大堂。"))))
+        override suspend fun deleteBook(bookId: Long) { books.value = books.value.filter { it.id != bookId } }
+        override suspend fun chapters(bookId: Long) = chapterTexts[bookId].orEmpty().map { ChapterRef(bookId, it.index, it.title) }
+        override suspend fun chapter(bookId: Long, index: Int) = chapterTexts.getValue(bookId)[index]
+        override suspend fun position(bookId: Long) = positions[bookId] ?: ReadingPosition(0, 0)
+        override suspend fun savePosition(bookId: Long, position: ReadingPosition) { positions[bookId] = position }
+    }
+
+    override val dictionary = object : DictionaryRepository {
+        override suspend fun lexicon(): Lexicon = object : Lexicon {
+            override val maxWordLength get() = lexiconWords.keys.maxOf { it.length }
+            override fun contains(word: String) = word in lexiconWords
+            override fun frequencyRank(word: String) = lexiconWords[word]
+        }
+        override suspend fun lookup(word: String) = dict[word].orEmpty()
+    }
+
+    override val words = object : WordRepository {
+        override fun statuses(): Flow<Map<String, WordStatus>> = wordStatus
+        override suspend fun status(word: String) = wordStatus.value[word] ?: WordStatus.NEW
+        override suspend fun setStatus(word: String, status: WordStatus) { wordStatus.value = wordStatus.value + (word to status) }
+        override suspend fun recordLookup(word: String, sentence: String?, bookId: Long?) {}
+        override suspend fun recordEncounters(words: Collection<String>) {}
+        override fun knownCount(): Flow<Int> = wordStatus.map { m -> m.values.count { it == WordStatus.KNOWN } }
+    }
+
+    override val cards = object : CardRepository {
+        override suspend fun addCardsForWord(word: String, sentence: String?, bookId: Long?, chapterIndex: Int?) {
+            val types = buildList {
+                if (sentence != null) { add(CardType.WORD_IN_CONTEXT); add(CardType.CLOZE) }
+                add(CardType.AUDIO); add(CardType.MEANING_TO_WORD)
+            }
+            val existing = cardList.value.filter { it.word == word }.map { it.type }.toSet()
+            cardList.value = cardList.value + types.filter { it !in existing }.map {
+                Card(nextId++, word, it, sentence, bookId, chapterIndex, SrsState(dueMillis = 0))
+            }
+            words.setStatus(word, WordStatus.LEARNING)
+        }
+        override suspend fun dueCards(nowMillis: Long, limit: Int) = cardList.value.filter { it.srs.dueMillis <= nowMillis }.take(limit)
+        override fun dueCount(nowMillis: Long): Flow<Int> = cardList.map { l -> l.count { it.srs.dueMillis <= nowMillis } }
+        override suspend fun review(cardId: Long, rating: Rating, nowMillis: Long, answer: String?, aiFeedback: String?): Card {
+            val c = cardList.value.first { it.id == cardId }
+            val due = nowMillis + if (rating == Rating.AGAIN) 60_000L else rating.value * 86_400_000L
+            val updated = c.copy(srs = c.srs.copy(state = CardState.REVIEW, dueMillis = due, reps = c.srs.reps + 1,
+                stability = c.srs.stability + rating.value))
+            cardList.value = cardList.value.map { if (it.id == cardId) updated else it }
+            return updated
+        }
+        override suspend fun useItCandidates(limit: Int) = cardList.value.filter { it.srs.stability >= 7 }.map { it.word }.distinct().take(limit)
+        override suspend fun reviewsPerDay(days: Int, nowMillis: Long) = List(days) { nowMillis - it * 86_400_000L to it % 3 }
+    }
+
+    override val aiSettings = object : AiSettingsRepository {
+        override fun config(): Flow<AiConfig?> = aiConfig
+        override suspend fun save(config: AiConfig) { aiConfig.value = config }
+    }
+
+    override val ai = object : AiGateway {
+        override suspend fun status() = aiStatus
+        override suspend fun complete(system: String, messages: List<ChatMessage>) = aiReply(system, messages)
+    }
+
+    override val tutor = object : TutorRepository {
+        override suspend fun skillMap() = skill
+        override suspend fun saveSkillMap(map: SkillMap) { skill = map }
+        override suspend fun saveSession(mode: String, bookId: Long?, chapterIndex: Int?, transcript: List<ChatMessage>) = nextId++
+    }
+}
