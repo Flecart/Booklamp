@@ -15,6 +15,7 @@ class PromptsTest {
         "chapter_talk" to setOf("chapter_title", "chapter_excerpt", "due_words", "skill_map"),
         "use_it" to setOf("word", "pinyin", "definition"),
         "explain_sentence" to setOf("sentence", "context"),
+        "chapter_terms" to setOf("book_title", "chapter_title", "chapter_text", "known_terms"),
     )
 
     @Test fun renderReplacesPlaceholders() {
