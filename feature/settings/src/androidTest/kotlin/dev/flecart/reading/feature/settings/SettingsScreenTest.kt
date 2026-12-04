@@ -2,7 +2,9 @@ package dev.flecart.reading.feature.settings
 
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -112,8 +114,10 @@ class SettingsScreenTest {
         rule.onNodeWithTag(Tags.FONT_VALUE).performScrollTo().assertTextContains("20 sp")
         rule.onNodeWithTag(Tags.PINYIN_SWITCH).performScrollTo().performClick()
         rule.runOnIdle { assertEquals(true, ReaderPrefs.read(context).pinyinUnknown) }
-        ReaderPrefs.setFontSp(context, 24)
-        assertEquals(24, ReaderPrefs.fontSp(context))
+        rule.onNodeWithTag(Tags.FONT_SLIDER).performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(24f) }
+        rule.onNodeWithTag(Tags.FONT_VALUE).assertTextContains("24 sp")
+        rule.runOnIdle { assertEquals(24, ReaderPrefs.fontSp(context)) }
     }
 
     @Test fun aboutShowsCredits() {

@@ -122,15 +122,15 @@ internal fun hintShowsRetry(hint: NetworkHint) =
  * Opens the system VPN settings, falling back to wireless settings when no activity handles it.
  * try/catch instead of resolveActivity: package visibility (API 30+) makes resolveActivity unreliable.
  */
-fun openVpnSettings(context: Context) {
-    val flags = Intent.FLAG_ACTIVITY_NEW_TASK
-    try {
-        context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(flags))
-    } catch (_: ActivityNotFoundException) {
+fun openVpnSettings(context: Context) = openVpnSettings { context.startActivity(it) }
+
+internal fun openVpnSettings(start: (Intent) -> Unit) {
+    val actions = listOf(Settings.ACTION_VPN_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS)
+    for ((i, action) in actions.withIndex()) {
         try {
-            context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(flags))
-        } catch (_: ActivityNotFoundException) {
-            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(flags))
+            start(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return
+        } catch (e: ActivityNotFoundException) {
+            if (i == actions.lastIndex) throw e
         }
     }
 }
