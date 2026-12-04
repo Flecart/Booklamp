@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -35,6 +38,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,19 +56,27 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import dev.flecart.reading.data.repo.AiStatus
 import dev.flecart.reading.data.repo.AppGraph
+import dev.flecart.reading.data.repo.NetworkHint
 import dev.flecart.reading.model.AiConfig
 import dev.flecart.reading.ui.Brand
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val DEFAULT_MODEL = "claude-sonnet-5-5"
+internal const val DEFAULT_BASE_URL = "https://axon.home.arpa/anthropic"
+internal const val EMULATOR_BASE_URL = "http://10.0.2.2:8090/anthropic"
+internal const val DEFAULT_MODEL = "claude-sonnet-5-5"
 private const val DEFAULT_MAX_TOKENS = 1024
 private const val MAX_TOKENS_LIMIT = 64_000
 
 @Composable
-internal fun SettingsContent(graph: AppGraph, onOpenVpn: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SettingsContent(graph: AppGraph, onOpenVpn: () -> Unit, onRedoPlacement: () -> Unit = {}, modifier: Modifier = Modifier) {
+    val snackbar = remember { SnackbarHostState() }
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+      Box(Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -78,14 +90,18 @@ internal fun SettingsContent(graph: AppGraph, onOpenVpn: () -> Unit, modifier: M
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             ReadingSection()
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            LearningDataSection(graph, onRedoPlacement, snackbar)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
             AboutSection()
             Spacer(Modifier.height(24.dp))
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+      }
     }
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
         fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
 }
@@ -96,7 +112,8 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
     val configFlow = remember(graph) { graph.aiSettings.config() }
     val saved by configFlow.collectAsState(initial = null)
 
-    var baseUrl by rememberSaveable { mutableStateOf("") }
+    // Prefilled with the usual AxonHub address; replaced by the saved config once it loads.
+    var baseUrl by rememberSaveable { mutableStateOf(DEFAULT_BASE_URL) }
     var apiKey by rememberSaveable { mutableStateOf("") }
     var showKey by rememberSaveable { mutableStateOf(false) }
     var model by rememberSaveable { mutableStateOf(DEFAULT_MODEL) }
@@ -105,11 +122,19 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
     var justSaved by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<AiStatus?>(null) }
+    var testError by remember { mutableStateOf<String?>(null) }
+    var saveError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(graph) {
         if (!loaded) {
-            configFlow.first()?.let { c ->
-                baseUrl = c.baseUrl; model = c.model; maxTokens = c.maxTokens.toString()
+            try {
+                configFlow.first()?.let { c ->
+                    baseUrl = c.baseUrl; model = c.model; maxTokens = c.maxTokens.toString()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                saveError = "Couldn't load saved settings: ${e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
             }
             loaded = true
         }
@@ -121,9 +146,13 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
     val urlValid = baseUrl.trim().let { it.startsWith("http://") || it.startsWith("https://") }
     val keyValid = apiKey.isNotBlank() || hasSavedKey
     val canSave = urlValid && tokensValid && keyValid
-    val s = saved
-    val dirty = if (s == null) baseUrl.isNotBlank() || apiKey.isNotBlank()
-    else baseUrl.trim() != s.baseUrl || model.trim() != s.model || maxTokens.trim() != s.maxTokens.toString() || apiKey.isNotBlank()
+    /** The config as currently typed: a blank key field means "keep the saved key". */
+    fun formConfig() = AiConfig(
+        baseUrl = baseUrl.trim(),
+        apiKey = apiKey.trim().ifEmpty { saved?.apiKey.orEmpty() },
+        model = model.trim().ifEmpty { DEFAULT_MODEL },
+        maxTokens = tokens ?: DEFAULT_MAX_TOKENS,
+    )
 
     SectionTitle("AI · AxonHub")
     Text(
@@ -140,6 +169,10 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth().testTag(Tags.BASE_URL),
     )
+    TextButton(
+        onClick = { baseUrl = EMULATOR_BASE_URL; justSaved = false },
+        modifier = Modifier.testTag(Tags.EMULATOR_URL),
+    ) { Text("Use emulator dev URL", style = MaterialTheme.typography.labelMedium) }
     OutlinedTextField(
         value = apiKey, onValueChange = { apiKey = it; justSaved = false },
         label = { Text("API key") },
@@ -178,17 +211,20 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
         Button(
             enabled = canSave,
             onClick = {
-                val cfg = AiConfig(
-                    baseUrl = baseUrl.trim(),
-                    apiKey = apiKey.trim().ifEmpty { saved?.apiKey.orEmpty() },
-                    model = model.trim().ifEmpty { DEFAULT_MODEL },
-                    maxTokens = tokens ?: DEFAULT_MAX_TOKENS,
-                )
+                val cfg = formConfig()
+                saveError = null
                 scope.launch {
-                    graph.aiSettings.save(cfg)
-                    apiKey = ""; showKey = false
-                    baseUrl = cfg.baseUrl; model = cfg.model; maxTokens = cfg.maxTokens.toString()
-                    justSaved = true
+                    try {
+                        graph.aiSettings.save(cfg)
+                        apiKey = ""; showKey = false
+                        baseUrl = cfg.baseUrl; model = cfg.model; maxTokens = cfg.maxTokens.toString()
+                        justSaved = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        justSaved = false
+                        saveError = "Couldn't save: ${e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
+                    }
                 }
             },
             modifier = Modifier.testTag(Tags.SAVE),
@@ -196,30 +232,49 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
         OutlinedButton(
             enabled = !testing,
             onClick = {
-                testing = true; result = null
+                val cfg = formConfig()
+                testing = true; result = null; testError = null
                 scope.launch {
-                    result = try { graph.ai.status() } finally { testing = false }
+                    try {
+                        result = graph.ai.status(cfg)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        testError = "${AiText.OTHER_ERROR}: ${e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
+                    } finally {
+                        testing = false
+                    }
                 }
             },
             modifier = Modifier.testTag(Tags.TEST),
         ) { Text("Test connection") }
         if (testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
     }
-    if (justSaved && !dirty) {
+    if (justSaved) {
         Text("Saved ✓", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.testTag(Tags.SAVED_NOTE))
-    } else if (dirty && s != null) {
-        Text("Unsaved changes – Test connection uses the saved settings.", style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag(Tags.UNSAVED_NOTE))
+    }
+    saveError?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag(Tags.SAVE_ERROR))
+    }
+    testError?.let {
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(hintIcon(NetworkHint.OTHER_ERROR), contentDescription = null, tint = hintColor(NetworkHint.OTHER_ERROR), modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(Tags.TEST_RESULT))
+            }
+        }
     }
 
     result?.let { r ->
         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(hintIcon(r.hint), contentDescription = r.hint.name, tint = hintColor(r.hint), modifier = Modifier.size(20.dp))
+                    Icon(hintIcon(r.hint), contentDescription = null, tint = hintColor(r.hint), modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(10.dp))
-                    Text(hintMessage(r), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(Tags.TEST_RESULT))
+                    Text(settingsHintMessage(r), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(Tags.TEST_RESULT))
                 }
                 Text(
                     if (r.vpnActive) AiText.VPN_ACTIVE else AiText.VPN_INACTIVE,
@@ -241,11 +296,28 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
 @Composable
 private fun ReadingSection() {
     val context = LocalContext.current
-    val initial = remember { ReaderPrefs.read(context) }
-    var font by remember { mutableFloatStateOf(initial.fontSp.toFloat()) }
-    var pinyin by remember { mutableStateOf(initial.pinyinUnknown) }
+    val scope = rememberCoroutineScope()
+    // SharedPreferences' first read hits the disk: load off the main thread, and only show the controls once
+    // loaded so a late load can never overwrite a change the user already made.
+    val initial by produceState<ReaderPrefs.Values?>(null) { value = withContext(Dispatchers.IO) { ReaderPrefs.read(context) } }
 
     SectionTitle("Reading · 阅读")
+    val loaded = initial
+    if (loaded == null) {
+        Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+        }
+    } else {
+        ReadingControls(loaded,
+            onFont = { sp -> scope.launch(Dispatchers.IO) { ReaderPrefs.setFontSp(context, sp) } },
+            onPinyin = { on -> scope.launch(Dispatchers.IO) { ReaderPrefs.setPinyinUnknown(context, on) } })
+    }
+}
+
+@Composable
+private fun ReadingControls(initial: ReaderPrefs.Values, onFont: (Int) -> Unit, onPinyin: (Boolean) -> Unit) {
+    var font by remember { mutableFloatStateOf(initial.fontSp.toFloat()) }
+    var pinyin by remember { mutableStateOf(initial.pinyinUnknown) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Default font size", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Text("${font.roundToInt()} sp", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(Tags.FONT_VALUE))
@@ -253,7 +325,7 @@ private fun ReadingSection() {
     Slider(
         value = font,
         onValueChange = { font = it.roundToInt().toFloat() },
-        onValueChangeFinished = { ReaderPrefs.setFontSp(context, font.roundToInt()) },
+        onValueChangeFinished = { onFont(font.roundToInt()) },
         valueRange = ReaderPrefs.MIN_FONT_SP.toFloat()..ReaderPrefs.MAX_FONT_SP.toFloat(),
         steps = ReaderPrefs.MAX_FONT_SP - ReaderPrefs.MIN_FONT_SP - 1,
         modifier = Modifier.testTag(Tags.FONT_SLIDER),
@@ -267,7 +339,7 @@ private fun ReadingSection() {
         }
         Switch(
             checked = pinyin,
-            onCheckedChange = { pinyin = it; ReaderPrefs.setPinyinUnknown(context, it) },
+            onCheckedChange = { pinyin = it; onPinyin(it) },
             modifier = Modifier.testTag(Tags.PINYIN_SWITCH),
         )
     }
@@ -294,7 +366,7 @@ private val attributions = listOf(
 @Composable
 private fun AboutSection() {
     val context = LocalContext.current
-    val version = remember { appVersion(context) }
+    val version by produceState("…") { value = withContext(Dispatchers.IO) { appVersion(context) } }
     SectionTitle("About · 关于")
     Row(verticalAlignment = Alignment.Bottom) {
         Text("书灯", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)

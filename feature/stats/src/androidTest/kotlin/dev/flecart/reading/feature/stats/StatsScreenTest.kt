@@ -11,7 +11,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.compose.ui.test.hasText
+import dev.flecart.reading.data.repo.AppGraph
 import dev.flecart.reading.data.repo.Card
+import dev.flecart.reading.data.repo.CardRepository
 import dev.flecart.reading.model.CardType
 import dev.flecart.reading.model.ParsedChapter
 import dev.flecart.reading.model.SrsState
@@ -59,7 +62,13 @@ class StatsScreenTest {
     private fun card(id: Long, word: String, due: Long) =
         Card(id, word, CardType.AUDIO, null, null, null, SrsState(dueMillis = due))
 
-    private fun launch() {
+    /** FakeAppGraph.cards is an anonymous object; set its `streak` reflectively. */
+    private fun setFakeStreak(days: Int) {
+        val m = fake.cards.javaClass.getDeclaredMethod("setStreak", Int::class.javaPrimitiveType).apply { isAccessible = true }
+        m.invoke(fake.cards, days)
+    }
+
+    private fun launch(streak: Int = 0, wrap: (FakeAppGraph) -> AppGraph = { it }) {
         fake = FakeAppGraph().apply {
             bookId = seedBook("长安的荔枝", listOf(chapter0, chapter1))
             books.value = books.value.map { it.copy(currentChapter = 1) }
@@ -70,9 +79,11 @@ class StatsScreenTest {
                 card(1003, "坐", now + day), // not due yet
             )
         }
+        setFakeStreak(streak)
+        val graph = wrap(fake)
         rule.setContent {
             ShudengTheme(dark = false) {
-                CompositionLocalProvider(LocalAppGraph provides fake) { StatsContent(fake, now) }
+                CompositionLocalProvider(LocalAppGraph provides graph) { StatsContent(graph, now) }
             }
         }
     }
@@ -90,12 +101,32 @@ class StatsScreenTest {
 
     @Test
     fun tilesShowKnownDueAndStreak() {
-        launch()
+        launch(streak = 7)
         waitForTag("tile_streak")
         rule.onNodeWithTag("tile_known").assertTextEquals("5") // KNOWN only, IGNORED/LEARNING excluded
         rule.onNodeWithTag("tile_due").assertTextEquals("2")
-        // Fake reviewsPerDay: today 0, yesterday 1, 2 days ago 2, 3 days ago 0 -> streak 2 (today not yet broken).
-        rule.onNodeWithTag("tile_streak").assertTextEquals("2")
+        // Comes from cards.reviewStreak(now), not recomputed from reviewsPerDay (which would give 2).
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithTag("tile_streak").assertTextEquals("7") }.isSuccess }
+        rule.onNodeWithTag("tile_streak").assertTextEquals("7")
+    }
+
+    @Test
+    fun addToReviewErrorShowsSnackbar() {
+        launch(wrap = { f ->
+            object : AppGraph by f {
+                override val cards = object : CardRepository by f.cards {
+                    override suspend fun addCardsForWord(word: String, sentence: String?, bookId: Long?, chapterIndex: Int?) =
+                        throw java.io.IOException("disk full")
+                }
+            }
+        })
+        waitForTag("coverage_$bookId")
+        rule.onNodeWithTag("add_${bookId}_竟然").performScrollTo().performClick()
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasText("disk full", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Couldn't add “竟然” to review", substring = true).assertExists()
+        assertTrue(fake.cardList.value.none { it.word == "竟然" })
     }
 
     @Test

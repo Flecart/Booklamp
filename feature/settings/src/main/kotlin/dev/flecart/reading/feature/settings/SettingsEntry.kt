@@ -11,7 +11,7 @@ import dev.flecart.reading.ui.LocalAppGraph
 fun SettingsScreen(onRedoPlacement: () -> Unit = {}) {
     val context = LocalContext.current
     val opener = LocalVpnSettingsOpener.current
-    SettingsContent(graph = LocalAppGraph.current, onOpenVpn = { opener(context) })
+    SettingsContent(graph = LocalAppGraph.current, onOpenVpn = { opener(context) }, onRedoPlacement = onRedoPlacement)
 }
 
 /**

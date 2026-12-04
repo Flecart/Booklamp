@@ -55,24 +55,12 @@ internal data class StatsUi(
     val reviews: List<DayCount>? = null,
     val books: List<BookCoverageUi>? = null,
     val statuses: Map<String, WordStatus> = emptyMap(),
+    /** One-shot error to show in a snackbar (cleared via [StatsViewModel.messageShown]). */
+    val message: String? = null,
 )
 
 /** Words that count as "known" for coverage and pre-reading (Coverage.known predicate). */
 internal fun WordStatus?.isKnownForCoverage() = this == WordStatus.KNOWN || this == WordStatus.IGNORED
-
-/**
- * Current review streak in days, from per-day counts (any order). A day with no reviews yet *today*
- * does not break the streak: it counts back from yesterday in that case.
- */
-internal fun reviewStreak(days: List<DayCount>): Int {
-    val sorted = days.sortedBy { it.dayStartMillis }
-    if (sorted.isEmpty()) return 0
-    var i = sorted.lastIndex
-    if (sorted[i].count == 0) i--
-    var streak = 0
-    while (i >= 0 && sorted[i].count > 0) { streak++; i-- }
-    return streak
-}
 
 /** Segmented chapter, kept so coverage can be recomputed cheaply when statuses change. */
 private class SegmentedChapter(
@@ -100,24 +88,29 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
     /** Bumped whenever a chapter finishes segmenting (or pre-learn lists are reset), to recombine the UI state. */
     private val cacheVersion = MutableStateFlow(0)
     private val reviews = MutableStateFlow<List<DayCount>?>(null)
+    private val streak = MutableStateFlow<Int?>(null)
+    private val message = MutableStateFlow<String?>(null)
 
-    // Declared after all state above: stateIn(Eagerly) starts collecting during construction.
+    private data class Header(val known: Int, val due: Int, val reviews: List<DayCount>?, val streak: Int?)
+
     val ui: StateFlow<StatsUi> = combine(
-        combine(graph.words.knownCount(), now.flatMapLatest { graph.cards.dueCount(it) }, reviews) { k, d, r -> Triple(k, d, r) },
+        combine(graph.words.knownCount(), now.flatMapLatest { graph.cards.dueCount(it) }, reviews, streak) { k, d, r, st -> Header(k, d, r, st) },
         graph.library.books(),
         graph.words.statuses(),
         cacheVersion,
-    ) { (known, due, rev), books, statuses, _ ->
+        message,
+    ) { (known, due, rev, streakDays), books, statuses, _, msg ->
         books.forEach { ensureSegmented(it) }
         StatsUi(
             knownCount = known,
             dueCount = due,
-            streak = rev?.let(::reviewStreak),
+            streak = streakDays,
             reviews = rev?.sortedBy { it.dayStartMillis }?.takeLast(CHART_DAYS),
             books = books.map { BookCoverageUi(it, coverageFor(it, statuses)) },
             statuses = statuses,
+            message = msg,
         )
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, StatsUi())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatsUi())
 
     init { loadReviews(nowMillis) }
 
@@ -126,6 +119,12 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
      * forward, reload the chart/streak and re-rank pre-learn lists (segmentation stays cached).
      */
     fun refresh(nowMillis: Long) {
+        // Failed chapters get another try on every visit, even if "now" hasn't moved.
+        if (failures.isNotEmpty()) {
+            val failed = failures.keys.toList()
+            failed.forEach { failures.remove(it); started.remove(it) }
+            cacheVersion.update { it + 1 }
+        }
         if (nowMillis == now.value) return
         now.value = nowMillis
         loadReviews(nowMillis)
@@ -135,17 +134,39 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
 
     private fun loadReviews(nowMillis: Long) {
         viewModelScope.launch {
-            reviews.value = runCatching {
-                graph.cards.reviewsPerDay(STREAK_DAYS, nowMillis).map { (d, c) -> DayCount(d, c) }
-            }.getOrDefault(emptyList())
+            reviews.value = try {
+                graph.cards.reviewsPerDay(CHART_DAYS, nowMillis).map { (d, c) -> DayCount(d, c) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        viewModelScope.launch {
+            streak.value = try {
+                graph.cards.reviewStreak(nowMillis)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                0
+            }
         }
     }
 
     fun addToReview(bookId: Long, chapterIndex: Int, word: PreLearnWord) {
         viewModelScope.launch {
-            graph.cards.addCardsForWord(word.word, word.sentence, bookId, chapterIndex)
+            try {
+                graph.cards.addCardsForWord(word.word, word.sentence, bookId, chapterIndex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message.value = "Couldn't add “${word.word}” to review: ${e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
+            }
         }
     }
+
+    /** Clears [shown] unless a newer message already replaced it. */
+    fun messageShown(shown: String) { message.compareAndSet(shown, null) }
 
     private fun coverageFor(book: BookSummary, statuses: Map<String, WordStatus>): CoverageState {
         val key = book.id to book.currentChapter
@@ -206,7 +227,6 @@ internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : Vi
 
     companion object {
         const val CHART_DAYS = 30
-        const val STREAK_DAYS = 365
         const val PRE_LEARN_COUNT = 10
     }
 }
