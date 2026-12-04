@@ -16,7 +16,7 @@ import kotlin.math.ceil
  * - it recurs: at least [MIN_COUNT] times in at least 2 chapters (or in the only chapter);
  * - it is not a dictionary word (those already segment as one token);
  * - it has a name-like shape ([classify]): a surname plus a given name, or a place/group suffix
- *   (府, 城, 宗, ...) after at least two characters;
+ *   (府, 城, 宗, ...) after at least two characters that are not an everyday word;
  * - it contains no function characters (的, 了, 他, 这, ...) and has varied neighbours on both sides;
  * - it is maximal: no one-character extension accounts for most of its occurrences (之恒 inside 越之恒);
  * - it is not an overrun: no part of it is a common word glued to a string that mostly occurs
@@ -59,7 +59,7 @@ object NameMiner {
      * The term kind suggested by the string's shape, or null if it does not look like a name.
      * Function characters are allowed only as a place/group suffix (e.g. 门 in a sect name).
      */
-    internal fun classify(text: String, lexicon: Lexicon): TermKind? {
+    private fun classify(text: String, lexicon: Lexicon): TermKind? {
         if (text.first() in EDGE_STOP || text.last() in EDGE_STOP) return null
         val cps = text.codePoints().toArray()
         val first = cps.first()
@@ -77,7 +77,10 @@ object NameMiner {
             else -> null
         }
         val body = if (kind == TermKind.NAME) cps else cps.copyOf(cps.size - 1)
-        return kind?.takeIf { body.none { it in FUNCTION_CHARS } }
+        if (kind == null || body.any { it in FUNCTION_CHARS }) return null
+        // An everyday word plus a suffix character is a phrase (可能会, 房间门), not a place or group.
+        if (kind != TermKind.NAME && body.size >= 2 && isEveryday(String(body, 0, body.size), lexicon)) return null
+        return kind
     }
 
     /** Most occurrences of [text] are inside one longer string (之恒 inside 越之恒): keep only that one. */
@@ -89,7 +92,8 @@ object NameMiner {
 
     /**
      * [text] = part + rest where part is a common word and rest mostly occurs without it, e.g. 越之恒 + 道,
-     * 对 + 越之恒 or 湛 + 小姐. A place or group suffix is never such a part, and never such a rest.
+     * 对 + 越之恒 or 湛 + 小姐. A place or group suffix is never such a rest, and it is such a part after a
+     * body of 2+ characters: 柯远舟 + 府 is a name plus a house, while 彻天 + 府 (彻天 only occurs there) is a place.
      */
     private fun isOverrun(text: String, kind: TermKind, grams: Map<String, Gram>, lexicon: Lexicon): Boolean {
         val count = grams.getValue(text).count
@@ -99,7 +103,8 @@ object NameMiner {
             val head = text.substring(0, split)
             val tail = text.substring(split)
             for ((part, rest) in listOf(head to tail, tail to head)) {
-                if (part == suffix || rest == suffix || !isCommonWord(part, lexicon)) continue
+                val attached = if (part == suffix) rest.codePointCount(0, rest.length) >= 2 else isCommonWord(part, lexicon)
+                if (rest == suffix || !attached) continue
                 if (count < OVERRUN_SHARE * (grams[rest]?.count ?: 0)) return true
             }
             split = text.offsetByCodePoints(split, 1)
@@ -112,6 +117,9 @@ object NameMiner {
         val rank = lexicon.frequencyRank(word) ?: return false
         return word.codePointCount(0, word.length) > 1 || rank <= COMMON_CHAR_RANK
     }
+
+    private fun isEveryday(word: String, lexicon: Lexicon): Boolean =
+        (lexicon.frequencyRank(word) ?: Int.MAX_VALUE) <= EVERYDAY_WORD_RANK
 
     private fun isRare(cp: Int, lexicon: Lexicon): Boolean =
         (lexicon.frequencyRank(cp.toChars()) ?: Int.MAX_VALUE) > RARE_GIVEN_NAME_RANK
@@ -217,6 +225,8 @@ object NameMiner {
     private val KEEP_COUNT = ceil(MIN_COUNT * FRAGMENT_SHARE).toInt()
     /** Single characters at least this frequent (e.g. 道 36, 山 294) attach freely to names. */
     private const val COMMON_CHAR_RANK = 300
+    /** A place or group name never starts with a word this frequent (可能 before 会, 房间 before 门). */
+    private const val EVERYDAY_WORD_RANK = 5000
     /** The given name of a two-character name must be rarer than this (淮, 蕊: yes; 主, 城: no). */
     private const val RARE_GIVEN_NAME_RANK = 2000
     private const val EDGE = -1

@@ -19,7 +19,7 @@ class NameMinerTest {
             "门口" to 2370, "站" to 900, "雪" to 2048, "很" to 30, "大" to 33, "那天" to 1500, "想起" to 2100,
             "话" to 400, "没有" to 20, "说话" to 600, "笑" to 500, "小姐" to 1988, "张开" to 5000, "嘴" to 1200,
             "城" to 361, "宗" to 2638, "山" to 294, "远" to 581, "青" to 1570, "剑" to 623, "白" to 636, "露" to 3035,
-            "张" to 200, "回来" to 700, "终于" to 800, "又" to 60, "等" to 90, "听说" to 1000, "地方" to 300,
+            "张" to 200, "可能" to 250, "房间" to 1100, "回来" to 700, "终于" to 800, "又" to 60, "等" to 90, "听说" to 1000, "地方" to 300,
         ),
     )
 
@@ -97,6 +97,18 @@ class NameMinerTest {
         }
         val terms = mined(chapters).keys
         for (bad in listOf("张开", "柯小姐", "柯小", "这座城")) assertFalse("$bad in $terms", bad in terms)
+    }
+
+    @Test fun rejectsASuffixAfterAWordOrAName() {
+        // 可能会 and 房间门 have the shape of a sect and a building, but they are an everyday word plus a character.
+        // 柯远舟府 is a name plus 府 in a minority of the name's uses: the name is the term, not the house.
+        val chapters = book(chapters = 6).map { ch ->
+            ch + "他可能会来。她可能会走。我可能会去。" + "房间门开了。他走到房间门口。我看房间门。" +
+                "他去柯远舟府。柯远舟府很大。我在柯远舟府。"
+        }
+        val terms = mined(chapters).keys
+        for (bad in listOf("可能会", "房间门", "柯远舟府")) assertFalse("$bad in $terms", bad in terms)
+        assertTrue("柯远舟" in terms && "青崖城" in terms)
     }
 
     @Test fun twoCharacterNamesNeedMoreEvidence() {
