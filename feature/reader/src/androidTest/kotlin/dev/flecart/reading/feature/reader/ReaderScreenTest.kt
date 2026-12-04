@@ -139,6 +139,7 @@ class ReaderScreenTest {
         rule.onNodeWithTag(ReaderTags.EXPLAIN).performClick()
         waitForTag(ReaderTags.AI_BANNER)
         rule.onNodeWithTag(ReaderTags.AI_BANNER).assertExists()
+        rule.onNodeWithText("turn on your VPN", substring = true).assertExists()
         assertTrue(rule.onAllNodesWithTag(ReaderTags.EXPLAIN_REPLY).fetchSemanticsNodes().isEmpty())
         assertFalse(called)
     }

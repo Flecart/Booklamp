@@ -101,7 +101,7 @@ internal object ReaderTags {
     const val EXPLAIN_LOADING = "explain_loading"
     const val EXPLAIN_REPLY = "explain_reply"
     const val EXPLAIN_ERROR = "explain_error"
-    const val AI_BANNER = "ai_banner"
+    const val AI_BANNER = "reader_ai_banner"
     fun paragraph(i: Int) = "paragraph_$i"
     fun chapterItem(i: Int) = "chapter_item_$i"
 }
