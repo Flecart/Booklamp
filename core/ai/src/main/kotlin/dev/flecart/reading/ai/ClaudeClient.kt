@@ -2,8 +2,25 @@ package dev.flecart.reading.ai
 
 import dev.flecart.reading.model.AiConfig
 import dev.flecart.reading.model.ChatMessage
+import dev.flecart.reading.model.ChatRole
 import dev.flecart.reading.model.ProbeResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * CONTRACT (frozen): Anthropic Messages API client for an AxonHub proxy.
@@ -17,16 +34,164 @@ class ClaudeClient(
     private val http: OkHttpClient = OkHttpClient(),
 ) {
     suspend fun complete(system: String, messages: List<ChatMessage>, maxTokens: Int = config.maxTokens): Result<String> =
-        TODO("Wave 1: :core:ai agent")
+        withContext(Dispatchers.IO) {
+            val request = try {
+                buildRequest(system, messages, maxTokens)
+            } catch (e: IllegalArgumentException) {
+                return@withContext Result.failure(AiException("Invalid base URL or API key: ${e.message}", cause = e))
+            }
+            val (code, body) = try {
+                http.newCall(request).await()
+            } catch (e: IOException) {
+                return@withContext Result.failure(
+                    AiException("Network error: ${e.message ?: e.javaClass.simpleName} (is the VPN on?)", cause = e),
+                )
+            }
+            if (code !in 200..299) return@withContext Result.failure(httpError(code, body))
+            try {
+                val parsed = JSON.decodeFromString(MessagesResponse.serializer(), body)
+                Result.success(parsed.content.filter { it.type == "text" }.joinToString("") { it.text.orEmpty() })
+            } catch (e: Exception) {
+                Result.failure(AiException("Unexpected response from server: ${excerpt(body)}", code, e))
+            }
+        }
 
     /** Cheap reachability/auth check with a ~3 s timeout (tiny max_tokens=1 request). */
-    suspend fun probe(): ProbeResult = TODO("Wave 1: :core:ai agent")
+    suspend fun probe(): ProbeResult = withContext(Dispatchers.IO) {
+        val request = try {
+            buildRequest("", listOf(ChatMessage(ChatRole.USER, "ping")), 1)
+        } catch (e: IllegalArgumentException) {
+            return@withContext ProbeResult.Unreachable("Invalid base URL or API key: ${e.message}")
+        }
+        val probeHttp = http.newBuilder()
+            .connectTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
+            .readTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
+            .writeTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
+            .callTimeout(PROBE_TIMEOUT_S + 1, TimeUnit.SECONDS)
+            .build()
+        val (code, body) = try {
+            probeHttp.newCall(request).await()
+        } catch (e: IOException) {
+            return@withContext ProbeResult.Unreachable(e.message ?: e.javaClass.simpleName)
+        }
+        when (code) {
+            in 200..299 -> ProbeResult.Ok
+            401, 403 -> ProbeResult.AuthFailed(code)
+            else -> ProbeResult.BadResponse(code, excerpt(body))
+        }
+    }
+
+    private fun buildRequest(system: String, messages: List<ChatMessage>, maxTokens: Int): Request {
+        val payload = MessagesRequest(
+            model = config.model,
+            maxTokens = maxTokens,
+            system = system.ifEmpty { null },
+            messages = messages.map {
+                WireMessage(role = if (it.role == ChatRole.USER) "user" else "assistant", content = it.text)
+            },
+        )
+        return Request.Builder()
+            .url(config.baseUrl.trimEnd('/') + "/v1/messages")
+            .header("x-api-key", config.apiKey)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("content-type", "application/json")
+            .post(JSON.encodeToString(MessagesRequest.serializer(), payload).toRequestBody(JSON_MEDIA))
+            .build()
+    }
+
+    private fun httpError(code: Int, body: String): AiException {
+        val apiMessage = runCatching { JSON.decodeFromString(ErrorResponse.serializer(), body).error?.message }.getOrNull()
+        val detail = apiMessage ?: excerpt(body)
+        val msg = when (code) {
+            401, 403 -> "Authentication failed (HTTP $code): check the API key"
+            429 -> "Rate limited, try again shortly (HTTP 429): $detail"
+            529 -> "Claude is overloaded, try again shortly (HTTP 529): $detail"
+            else -> "HTTP $code: $detail"
+        }
+        return AiException(msg, code)
+    }
+
+    private companion object {
+        const val ANTHROPIC_VERSION = "2023-06-01"
+        const val PROBE_TIMEOUT_S = 3L
+        val JSON_MEDIA = "application/json".toMediaType()
+        val JSON = Json { ignoreUnknownKeys = true; explicitNulls = false }
+
+        fun excerpt(body: String): String = body.trim().let { if (it.length > 300) it.take(300) + "…" else it }
+    }
 }
+
+/** Executes the call asynchronously; cancelling the coroutine cancels the OkHttp call. */
+private suspend fun Call.await(): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { runCatching { cancel() } }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (cont.isActive) cont.resumeWithException(e)
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            val result = try {
+                response.use { it.code to (it.body?.string() ?: "") }
+            } catch (e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+                return
+            }
+            if (cont.isActive) cont.resume(result)
+        }
+    })
+}
+
+@Serializable
+private data class MessagesRequest(
+    val model: String,
+    @SerialName("max_tokens") val maxTokens: Int,
+    val system: String? = null,
+    val messages: List<WireMessage>,
+)
+
+@Serializable
+private data class WireMessage(val role: String, val content: String)
+
+@Serializable
+private data class MessagesResponse(val content: List<ContentBlock> = emptyList())
+
+@Serializable
+private data class ContentBlock(val type: String, val text: String? = null)
+
+@Serializable
+private data class ErrorResponse(val error: ErrorBody? = null)
+
+@Serializable
+private data class ErrorBody(val type: String? = null, val message: String? = null)
 
 class AiException(message: String, val httpCode: Int? = null, cause: Throwable? = null) : Exception(message, cause)
 
 /** Loads prompt templates from resources/prompts/<name>.md and fills {{placeholders}}. Unknown placeholder -> error. */
 object Prompts {
-    fun load(name: String): String = TODO("Wave 1: :core:ai agent")
-    fun render(template: String, vars: Map<String, String>): String = TODO("Wave 1: :core:ai agent")
+    private val PLACEHOLDER = Regex("""\{\{\s*([A-Za-z0-9_]+)\s*\}\}""")
+    private val ANY_PLACEHOLDER = Regex("""\{\{.*?\}\}""")
+    private val HTML_COMMENT = Regex("""<!--.*?-->[ \t]*\r?\n?""", RegexOption.DOT_MATCHES_ALL)
+
+    fun load(name: String): String {
+        val path = "prompts/$name.md"
+        val stream = Prompts::class.java.classLoader?.getResourceAsStream(path)
+            ?: throw IllegalArgumentException("Prompt template not found: $path")
+        return stream.use { it.readBytes().toString(Charsets.UTF_8) }
+    }
+
+    /**
+     * Replaces every `{{name}}` with `vars[name]` in a single pass (values are not re-expanded).
+     * HTML comments (used to document placeholders at the top of each template) are stripped first,
+     * together with the line break that follows them; no other whitespace is changed.
+     * Throws [IllegalArgumentException] if any `{{...}}` in the template is left unreplaced.
+     */
+    fun render(template: String, vars: Map<String, String>): String {
+        val body = HTML_COMMENT.replace(template, "")
+        val unresolved = ANY_PLACEHOLDER.findAll(body)
+            .filter { m -> PLACEHOLDER.matchEntire(m.value)?.groupValues?.get(1)?.let { it in vars } != true }
+            .map { it.value }
+            .toSet()
+        require(unresolved.isEmpty()) { "Unreplaced placeholders in prompt: ${unresolved.joinToString()}" }
+        return PLACEHOLDER.replace(body) { m -> vars.getValue(m.groupValues[1]) }
+    }
 }
