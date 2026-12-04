@@ -73,27 +73,11 @@ import dev.flecart.reading.model.Rating
 import dev.flecart.reading.model.SrsState
 import dev.flecart.reading.srs.Fsrs
 import dev.flecart.reading.ui.Brand
+import dev.flecart.reading.ui.Speaker
 import dev.flecart.reading.ui.rememberSpeech
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-
-/** What the session needs from text-to-speech; lets tests swap in a fake. */
-internal interface Speaker {
-    /** May flip to false shortly after creation (TTS init is asynchronous). */
-    val available: Boolean
-    fun speak(text: String)
-}
-
-@Composable
-internal fun rememberSpeaker(): Speaker {
-    val speech = rememberSpeech()
-    return remember(speech) {
-        object : Speaker {
-            override val available get() = speech.available.value != false
-            override fun speak(text: String) = speech.speak(text)
-        }
-    }
-}
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 
 internal object ReviewTags {
     const val PROMPT = "review_prompt"
@@ -106,57 +90,58 @@ internal object ReviewTags {
     const val EMPTY = "review_empty"
     const val DONE = "review_done"
     const val REPLAY = "review_replay"
+    const val ERROR = "review_error"
+    const val RETRY = "review_retry"
+    const val USE_IT_OFFER = "review_use_it_offer"
     fun rate(r: Rating) = "review_rate_${r.name}"
     fun interval(r: Rating) = "review_interval_${r.name}"
 }
 
-private val CjkLarge = TextStyle(fontSize = 34.sp, lineHeight = 44.sp, fontWeight = FontWeight.Medium)
-private val CjkSentence = TextStyle(fontSize = 22.sp, lineHeight = 38.sp)
+internal val CjkLarge = TextStyle(fontSize = 34.sp, lineHeight = 44.sp, fontWeight = FontWeight.Medium)
+internal val CjkSentence = TextStyle(fontSize = 22.sp, lineHeight = 38.sp)
 
 /**
  * The review session. [clock] and [speaker] are injectable for tests; [ReviewScreen] passes the real ones.
+ * Session state lives in [ReviewViewModel] (scoped to the hosting nav entry / activity), so it survives rotation.
  */
 @Composable
 internal fun ReviewSession(
     graph: AppGraph,
     onDone: () -> Unit,
     clock: () -> Long = System::currentTimeMillis,
-    speaker: Speaker = rememberSpeaker(),
+    speaker: Speaker = rememberSpeech(),
     fsrs: Fsrs = remember { Fsrs() },
 ) {
-    val state = remember(graph) { ReviewSessionState(graph.cards, clock) }
-    LaunchedEffect(state) { state.load() }
-    val ttsAvailable by produceState(initialValue = speaker.available, speaker) {
-        // TextToSpeech reports availability asynchronously and not observably: poll briefly.
-        repeat(20) {
-            value = speaker.available
-            if (!value) return@produceState
-            delay(250)
-        }
-    }
-    val scope = rememberCoroutineScope()
-    val v = state.view
+    val factory = remember(graph) { viewModelFactory { initializer { ReviewViewModel(graph, clock) } } }
+    val vm: ReviewViewModel = viewModel(factory = factory)
+    LaunchedEffect(vm) { vm.load() }
+    val ttsAvailable = speaker.available.value != false
+    val v = vm.view
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            when {
-                v.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                v.current == null -> DoneState(v, onDone)
-                else -> {
+            when (v.phase) {
+                Phase.LOADING -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                Phase.ERROR -> ErrorState(v.loadError, onRetry = vm::retryLoad, onClose = onDone)
+                Phase.DONE -> DoneState(v, vm.useIt, onDone, onUseIt = vm::startUseIt)
+                Phase.USE_IT -> UseItPane(vm, onDone)
+                Phase.CARDS -> {
+                    val card = v.current ?: return@Column
                     Header(v, onClose = onDone)
-                    val card = v.current
                     key(v.presentation) {
                         CardPane(
                             card = card,
+                            ui = v.cardUi,
                             graph = graph,
                             speaker = speaker,
                             ttsAvailable = ttsAvailable,
                             busy = v.busy,
                             error = v.error,
                             fsrs = fsrs,
-                            now = state::now,
-                            onRate = { rating, at, answer -> scope.launch { state.rate(rating, at, answer) } },
-                            onSkip = state::skip,
+                            onTyped = vm::updateTyped,
+                            onReveal = vm::reveal,
+                            onRate = vm::rate,
+                            onSkip = vm::skip,
                         )
                     }
                 }
@@ -190,41 +175,43 @@ private fun Header(v: SessionView, onClose: () -> Unit) {
 @Composable
 private fun CardPane(
     card: Card,
+    ui: CardUi,
     graph: AppGraph,
     speaker: Speaker,
     ttsAvailable: Boolean,
     busy: Boolean,
     error: String?,
     fsrs: Fsrs,
-    now: () -> Long,
-    onRate: (Rating, Long, String?) -> Unit,
+    onTyped: (String) -> Unit,
+    onReveal: () -> Unit,
+    onRate: (Rating) -> Unit,
     onSkip: () -> Unit,
 ) {
     val entries by produceState<List<DictEntry>?>(initialValue = null, card.word) {
         value = runCatching { graph.dictionary.lookup(card.word) }.getOrDefault(emptyList())
     }
-    var revealed by remember { mutableStateOf(false) }
-    var revealedAt by remember { mutableStateOf(0L) }
-    var typed by remember { mutableStateOf("") }
-    var checked by remember { mutableStateOf(false) } // the learner typed and checked an answer
+    val revealed = ui.revealed
+    val revealedAt = ui.revealedAt
+    val typed = ui.typed
+    val checked = ui.checked
     val keyboard = LocalSoftwareKeyboardController.current
     val rootFocus = remember { FocusRequester() }
 
     val typesAnswer = card.type == CardType.MEANING_TO_WORD ||
         (card.type == CardType.CLOZE && card.sentence?.contains(card.word) == true)
+    // Same Fsrs.review the repository applies at the same time (revealedAt), so labels match what is saved.
     val preview: Map<Rating, SrsState>? = if (revealed) remember(revealedAt) { fsrs.preview(card.srs, revealedAt) } else null
 
     fun reveal() {
         if (revealed) return
-        checked = typed.isNotBlank()
-        revealedAt = now()
-        revealed = true
+        onReveal()
         keyboard?.hide()
     }
 
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     LaunchedEffect(revealed) { if (revealed) runCatching { rootFocus.requestFocus() } }
-    LaunchedEffect(Unit) { if (card.type == CardType.AUDIO) speaker.speak(card.word) }
+    // Auto-play once per presentation; not again after rotation once the answer is shown.
+    LaunchedEffect(Unit) { if (card.type == CardType.AUDIO && !revealed) speaker.speak(card.word) }
 
     Column(
         Modifier
@@ -242,7 +229,7 @@ private fun CardPane(
                         Key.Four, Key.NumPad4 -> Rating.EASY
                         else -> null
                     }
-                    if (r != null) { onRate(r, revealedAt, typed.takeIf { checked }); true } else false
+                    if (r != null) { onRate(r); true } else false
                 } else false
             }
             .focusable(),
@@ -264,7 +251,7 @@ private fun CardPane(
                 Spacer(Modifier.height(24.dp))
                 OutlinedTextField(
                     value = typed,
-                    onValueChange = { typed = it },
+                    onValueChange = onTyped,
                     singleLine = true,
                     textStyle = CjkSentence.copy(textAlign = TextAlign.Center),
                     label = { Text(if (card.type == CardType.CLOZE) "Fill the blank (optional) 填空" else "Write the word 写出词语") },
@@ -312,7 +299,7 @@ private fun CardPane(
                             ) { Text("Reveal 显示") }
                         }
                     }
-                    else -> RatingRow(preview, revealedAt, busy) { r -> onRate(r, revealedAt, typed.takeIf { checked }) }
+                    else -> RatingRow(preview, revealedAt, busy, onRate)
                 }
             }
         }
@@ -374,8 +361,9 @@ private fun Prompt(card: Card, entries: List<DictEntry>?, speaker: Speaker, ttsA
             }
         }
         CardType.MEANING_TO_WORD -> MeaningPrompt(entries)
+        // Legacy: :data no longer creates USE_IT cards (use-it practice runs after the session instead).
         CardType.USE_IT -> Text(
-            "Writing your own sentence with a word is coming soon. 即将推出",
+            "This old practice card is no longer used. Skip it. 跳过",
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
         )
@@ -476,9 +464,12 @@ private fun RatingRow(preview: Map<Rating, SrsState>?, at: Long, busy: Boolean, 
 }
 
 @Composable
-private fun DoneState(v: SessionView, onDone: () -> Unit) {
+private fun DoneState(v: SessionView, useIt: UseItView, onDone: () -> Unit, onUseIt: () -> Unit) {
     Box(Modifier.fillMaxSize().testTag(ReviewTags.EMPTY), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(32.dp),
+        ) {
             Lamp(Modifier.size(96.dp))
             Spacer(Modifier.height(24.dp))
             Text(
@@ -497,7 +488,22 @@ private fun DoneState(v: SessionView, onDone: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
             }
-            Spacer(Modifier.height(32.dp))
+            if (v.useItWords.isNotEmpty() && !useIt.finished) {
+                Spacer(Modifier.height(28.dp))
+                Text(
+                    "Practise ${v.useItWords.size} word${if (v.useItWords.size != 1) "s" else ""} you know well by writing your own sentence: " +
+                        v.useItWords.joinToString("、"),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onUseIt,
+                    modifier = Modifier.widthIn(min = 160.dp).testTag(ReviewTags.USE_IT_OFFER),
+                ) { Text("Use it in a sentence 造句练习") }
+            }
+            Spacer(Modifier.height(24.dp))
             Button(
                 onClick = onDone,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -507,9 +513,35 @@ private fun DoneState(v: SessionView, onDone: () -> Unit) {
     }
 }
 
+@Composable
+private fun ErrorState(message: String?, onRetry: () -> Unit, onClose: () -> Unit) {
+    Box(Modifier.fillMaxSize().testTag(ReviewTags.ERROR), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+            Text(
+                "Couldn't load reviews 无法加载复习",
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            if (!message.isNullOrBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(28.dp))
+            Button(onClick = onRetry, modifier = Modifier.widthIn(min = 160.dp).testTag(ReviewTags.RETRY)) { Text("Retry 重试") }
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = onClose) { Text("Close") }
+        }
+    }
+}
+
 /** A small lamp flame: warm glow, flame core. */
 @Composable
-private fun Lamp(modifier: Modifier) {
+internal fun Lamp(modifier: Modifier) {
     Canvas(modifier) {
         val c = Offset(size.width / 2, size.height / 2)
         drawCircle(
@@ -521,7 +553,7 @@ private fun Lamp(modifier: Modifier) {
     }
 }
 
-private fun highlighted(sentence: String, word: String): AnnotatedString = buildAnnotatedString {
+internal fun highlighted(sentence: String, word: String): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < sentence.length) {
         val j = if (word.isEmpty()) -1 else sentence.indexOf(word, i)
