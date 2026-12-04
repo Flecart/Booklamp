@@ -12,32 +12,31 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import dev.flecart.reading.data.repo.AppGraph
-import dev.flecart.reading.data.repo.WordRepository
 import dev.flecart.reading.model.ParsedChapter
 import dev.flecart.reading.ui.LocalAppGraph
 import dev.flecart.reading.ui.ShudengTheme
 import dev.flecart.reading.ui.testing.FakeAppGraph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.flecart.reading.ui.ReaderPrefs
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.Collections
 
-/** Checks the calls the fake swallows (recordLookup / recordEncounters) via a delegating graph. */
+/** Checks recordLookup / recordEncounters, as recorded by [FakeAppGraph]. */
 @RunWith(AndroidJUnit4::class)
 class ReaderRecordingTest {
     @get:Rule val rule = createComposeRule()
 
     private val fake = FakeAppGraph()
-    private val lookups = Collections.synchronizedList(mutableListOf<Triple<String, String?, Long?>>())
-    private val encounters = Collections.synchronizedList(mutableListOf<Collection<String>>())
-    private val graph: AppGraph = object : AppGraph by fake {
-        override val words: WordRepository = object : WordRepository by fake.words {
-            override suspend fun recordLookup(word: String, sentence: String?, bookId: Long?) { lookups += Triple(word, sentence, bookId) }
-            override suspend fun recordEncounters(words: Collection<String>) { encounters += words.toList() }
-        }
+    private val graph get() = fake
+    private val lookups get() = fake.lookups
+    private val encounters get() = fake.encounters
+
+    @Before fun resetPrefs() {
+        ReaderPrefs.prefs(InstrumentationRegistry.getInstrumentation().targetContext).edit().clear().commit()
     }
 
     @Test fun recordsLookupAndChapterEncounters() {

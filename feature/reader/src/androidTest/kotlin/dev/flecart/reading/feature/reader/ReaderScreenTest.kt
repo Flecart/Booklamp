@@ -4,6 +4,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.unit.sp
+import dev.flecart.reading.ui.ReaderPrefs
+import org.junit.Before
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -44,6 +52,11 @@ class ReaderScreenTest {
     private val fake = FakeAppGraph()
     private var talk: Pair<Long, Int>? = null
 
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    /** Reader prefs live in real SharedPreferences: start every test from the defaults. */
+    @Before fun resetPrefs() { ReaderPrefs.prefs(context).edit().clear().commit() }
+
     private fun seed(chapters: List<ParsedChapter> = listOf(
         ParsedChapter(0, "第1章 酒楼", listOf(p0, p1)),
         ParsedChapter(1, "第2章 VIP", listOf("自己一人。")),
@@ -65,16 +78,29 @@ class ReaderScreenTest {
     }
 
     /** Taps (or long-presses) the first char of [word] inside paragraph [index], using the real text layout. */
-    private fun ComposeContentTestRule.touchWord(index: Int, word: String, long: Boolean = false) {
+    private fun ComposeContentTestRule.touchWord(index: Int, word: String, long: Boolean = false, last: Boolean = false) {
         val node = onNodeWithTag(ReaderTags.paragraph(index))
-        val results = mutableListOf<TextLayoutResult>()
-        node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
-        val layout = results.first()
-        val at = layout.layoutInput.text.text.indexOf(word)
+        val layout = layoutOf(index)
+        val text = layout.layoutInput.text.text
+        val at = if (last) text.lastIndexOf(word) else text.indexOf(word)
         assertTrue("'$word' not in paragraph $index", at >= 0)
         val center = layout.getBoundingBox(at).center
         node.performTouchInput { if (long) longClick(center) else click(center) }
     }
+
+    private fun layoutOf(index: Int): TextLayoutResult {
+        val results = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithTag(ReaderTags.paragraph(index)).fetchSemanticsNode()
+            .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
+        return results.first()
+    }
+
+    private fun inSheet(text: String) = hasText(text, substring = true) and hasAnyAncestor(hasTestTag(ReaderTags.WORD_SHEET))
+    private fun inParagraph(i: Int, text: String) = hasText(text) and hasAnyAncestor(hasTestTag(ReaderTags.paragraph(i)))
+
+    private fun dotted(index: Int): List<String> =
+        rule.onNodeWithTag(ReaderTags.paragraph(index)).fetchSemanticsNode().config.getOrNull(DottedWordsKey)
+            .orEmpty().split(',').filter { it.isNotEmpty() }
 
     private fun tinted(index: Int): List<String> =
         rule.onNodeWithTag(ReaderTags.paragraph(index)).fetchSemanticsNode().config.getOrNull(TintedWordsKey)
@@ -93,7 +119,7 @@ class ReaderScreenTest {
         rule.touchWord(1, "竟然")
         waitForTag(ReaderTags.WORD_SHEET)
         rule.onNodeWithText("1. unexpectedly", substring = true).assertExists()
-        rule.onNodeWithText("jìng rán", substring = true).assertExists()
+        rule.onNode(inSheet("jìng rán")).assertExists()
         rule.onNodeWithText("HSK 4").assertExists()
     }
 
@@ -209,9 +235,144 @@ class ReaderScreenTest {
         fake.wordStatus.value = mapOf("酒楼" to WordStatus.KNOWN)
         open(seed())
         rule.onNodeWithTag(ReaderTags.PINYIN).performClick()
-        rule.waitUntil(5_000) { rule.onAllNodesWithText("jìng rán").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { rule.onAllNodes(inParagraph(1, "jìng rán")).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(rule.onAllNodesWithText("jiǔ lóu").fetchSemanticsNodes().isEmpty())
-        rule.onNodeWithText("竟然").performClick()
+        rule.onNode(inParagraph(1, "竟然")).performClick()
         waitForTag(ReaderTags.WORD_SHEET)
+        rule.waitUntil(5_000) { ReaderPrefs.read(context).pinyinUnknown } // the toggle is persisted
+    }
+
+    @Test fun prefsAppliedOnOpenAndChangesPersisted() {
+        ReaderPrefs.write(context, ReaderPrefs.Values(fontSp = 26, pinyinUnknown = false))
+        open(seed())
+        rule.waitUntil(5_000) { layoutOf(0).layoutInput.style.fontSize == 26.sp }
+        rule.onNodeWithContentDescription("Text size 字号").performClick()
+        rule.onNodeWithTag(ReaderTags.FONT_LARGER).performClick()
+        rule.waitUntil(5_000) { layoutOf(0).layoutInput.style.fontSize == 28.sp }
+        rule.waitUntil(5_000) { ReaderPrefs.read(context).fontSp == 28 }
+    }
+
+    @Test fun pinyinPrefAppliedOnOpen() {
+        ReaderPrefs.write(context, ReaderPrefs.Values(fontSp = 20, pinyinUnknown = true))
+        fake.wordStatus.value = mapOf("酒楼" to WordStatus.KNOWN)
+        val id = fake.seedBook("书", listOf(ParsedChapter(0, "第1章", listOf(p1))))
+        rule.setContent {
+            ShudengTheme(dark = false) {
+                CompositionLocalProvider(LocalAppGraph provides fake) { ReaderScreen(bookId = id, onBack = {}, onChapterTalk = { _, _ -> }) }
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(inParagraph(0, "jìng rán")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Hide pinyin 隐藏拼音").assertExists()
+    }
+
+    @Test fun adjacentNewWordsAreSeparateAndNonLexiconCharsDotted() {
+        open(seed())
+        rule.waitUntil(5_000) { tinted(0).isNotEmpty() }
+        // 酒楼大堂: two adjacent NEW words, highlighted one by one (each drawn as its own inset box).
+        assertEquals(listOf("她", "坐", "在", "酒楼", "大堂"), tinted(0))
+        // 这里 / 真的 are not in the test lexicon: single chars get the dotted underline, not the NEW tint.
+        assertEquals(listOf("这", "里", "真", "的"), dotted(1))
+        assertFalse(tinted(1).contains("这"))
+        rule.touchWord(1, "这") // still tappable
+        waitForTag(ReaderTags.WORD_SHEET)
+        rule.onNodeWithText("No dictionary entry", substring = true).assertExists()
+    }
+
+    @Test fun tappedOccurrenceIsHighlightedInSheet() {
+        open(fake.seedBook("书", listOf(ParsedChapter(0, "第1章", listOf("她说她来了。")))))
+        rule.touchWord(0, "她", last = true)
+        waitForTag(ReaderTags.SENTENCE_IN_SHEET)
+        val at = rule.onNodeWithTag(ReaderTags.SENTENCE_IN_SHEET).fetchSemanticsNode().config[HighlightStartKey]
+        assertEquals(2, at)
+    }
+
+    @Test fun preReadingCardListsWordsAndAddsAll() {
+        fake.wordStatus.value = listOf("她", "坐", "在", "我们", "今天").associateWith { WordStatus.KNOWN }
+        val id = seed()
+        open(id)
+        waitForTag(ReaderTags.PRE_READING)
+        rule.onNodeWithText("Words to know first 先学这些词").assertExists()
+        for (w in listOf("酒楼", "大堂", "没想到", "竟然")) waitForTag(ReaderTags.preReadingWord(w))
+        for (w in listOf("她", "我们", "这")) {
+            assertTrue(rule.onAllNodesWithTag(ReaderTags.preReadingWord(w)).fetchSemanticsNodes().isEmpty())
+        }
+        // Pinyin + first definition from the batched lookup.
+        rule.waitUntil(5_000) {
+            rule.onAllNodes(hasText("jìng rán") and hasAnyAncestor(hasTestTag(ReaderTags.PRE_READING))).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNode(hasText("unexpectedly") and hasAnyAncestor(hasTestTag(ReaderTags.PRE_READING))).assertExists()
+
+        rule.onNodeWithTag(ReaderTags.PRE_READING_ADD_ALL).performClick()
+        rule.waitUntil(5_000) { fake.cardList.value.map { it.word }.toSet() == setOf("酒楼", "大堂", "没想到", "竟然") }
+        val c = fake.cardList.value.first { it.word == "竟然" && it.sentence != null }
+        assertEquals("我们今天没想到她竟然在这里。", c.sentence)
+        assertEquals(id, c.bookId)
+        assertEquals(0, c.chapterIndex)
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.preReadingAdd("竟然")).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithTag(ReaderTags.PRE_READING_ADD_ALL).assertIsNotEnabled()
+    }
+
+    @Test fun preReadingSingleAddAndCollapse() {
+        fake.wordStatus.value = listOf("她", "坐", "在", "我们", "今天").associateWith { WordStatus.KNOWN }
+        open(seed())
+        waitForTag(ReaderTags.preReadingAdd("没想到"))
+        rule.onNodeWithTag(ReaderTags.preReadingAdd("没想到")).performClick()
+        rule.waitUntil(5_000) { fake.cardList.value.any { it.word == "没想到" } }
+        assertTrue(fake.cardList.value.none { it.word == "竟然" })
+        rule.onNodeWithTag(ReaderTags.PRE_READING_TOGGLE).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.preReadingWord("竟然")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun knowTheRestMarksOnlyUnlookedNewWords() {
+        fake.wordStatus.value = mapOf("她" to WordStatus.LEARNING)
+        open(seed())
+        rule.touchWord(1, "竟然")
+        waitForTag(ReaderTags.WORD_SHEET)
+        rule.onNodeWithContentDescription("Close sheet").performClick() // scrim: dismiss without changing the status
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.WORD_SHEET).fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithTag(ReaderTags.LIST).performScrollToNode(hasTestTag(ReaderTags.KNOW_REST))
+        rule.onNodeWithTag(ReaderTags.COVERAGE).assertExists()
+        rule.onNodeWithTag(ReaderTags.KNOW_REST).performClick()
+        waitForTag(ReaderTags.KNOW_REST_DIALOG)
+        // Dictionary words still NEW: 坐 在 酒楼 大堂 我们 今天 没想到 (竟然 was looked up, 她 is LEARNING).
+        rule.onNodeWithText("Mark 7 new words", substring = true).assertExists()
+        rule.onNodeWithTag(ReaderTags.KNOW_REST_CONFIRM).performClick()
+        rule.waitUntil(5_000) { fake.wordStatus.value["酒楼"] == WordStatus.KNOWN }
+        val s = fake.wordStatus.value
+        for (w in listOf("坐", "在", "酒楼", "大堂", "我们", "今天", "没想到")) assertEquals(w, WordStatus.KNOWN, s[w])
+        assertEquals(null, s["竟然"])
+        assertEquals(WordStatus.LEARNING, s["她"])
+        assertEquals(null, s["这"])
+    }
+
+    @Test fun knowTheRestRemembersLookupsAcrossStateRestore() {
+        fake.wordStatus.value = mapOf("她" to WordStatus.LEARNING)
+        val id = seed()
+        val tester = androidx.compose.ui.test.junit4.StateRestorationTester(rule)
+        tester.setContent {
+            ShudengTheme(dark = false) {
+                CompositionLocalProvider(LocalAppGraph provides fake) { ReaderScreen(bookId = id, onBack = {}, onChapterTalk = { _, _ -> }) }
+            }
+        }
+        waitForTag(ReaderTags.paragraph(1))
+        rule.touchWord(1, "竟然")
+        waitForTag(ReaderTags.WORD_SHEET)
+        rule.onNodeWithContentDescription("Close sheet").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.WORD_SHEET).fetchSemanticsNodes().isEmpty() }
+        // Like leaving for the chapter tutor and coming back: the screen is rebuilt from saved state.
+        tester.emulateSavedInstanceStateRestore()
+        waitForTag(ReaderTags.paragraph(1))
+        rule.onNodeWithTag(ReaderTags.LIST).performScrollToNode(hasTestTag(ReaderTags.KNOW_REST))
+        rule.onNodeWithTag(ReaderTags.KNOW_REST).performClick()
+        waitForTag(ReaderTags.KNOW_REST_DIALOG)
+        rule.onNodeWithText("Mark 7 new words", substring = true).assertExists()
+    }
+
+    @Test fun coverageLineReflectsKnownWords() {
+        // Ch.2 "自己一人。" -> words 自己, 一, 人; one of three known.
+        fake.wordStatus.value = mapOf("自己" to WordStatus.KNOWN)
+        open(fake.seedBook("书", listOf(ParsedChapter(0, "第1章", listOf("自己一人。")))))
+        rule.onNodeWithTag(ReaderTags.LIST).performScrollToNode(hasTestTag(ReaderTags.COVERAGE))
+        rule.onNodeWithText("You knew 33% of this chapter").assertExists()
     }
 }

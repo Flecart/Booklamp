@@ -38,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -56,7 +59,6 @@ import dev.flecart.reading.model.WordStatus
 import dev.flecart.reading.ui.Brand
 import dev.flecart.reading.ui.Speech
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,7 +69,7 @@ internal fun WordSheet(
     selection: WordSelection,
     status: WordStatus,
     speech: Speech,
-    scope: CoroutineScope,
+    write: (suspend () -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val entries by produceState<List<DictEntry>?>(null, selection) {
@@ -76,9 +78,10 @@ internal fun WordSheet(
     LaunchedEffect(selection) {
         runCatching { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
     }
+    // Writes go to the app scope (via [write]) so they finish even if the reader closes right after.
     fun act(block: suspend () -> Unit) {
         onDismiss()
-        scope.launch { runCatching { block() } }
+        write(block)
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -126,10 +129,10 @@ internal fun WordSheet(
             }
 
             Spacer(Modifier.height(12.dp))
+            val at = tappedOccurrence(selection)
             Text(
                 buildAnnotatedString {
                     val s = selection.sentence
-                    val at = s.indexOf(selection.word)
                     if (at < 0) append(s) else {
                         append(s.substring(0, at))
                         withStyle(SpanStyle(background = Brand.WordLearning)) { append(selection.word) }
@@ -138,6 +141,7 @@ internal fun WordSheet(
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag(ReaderTags.SENTENCE_IN_SHEET).semantics { highlightStart = at },
             )
 
             Spacer(Modifier.height(20.dp))
@@ -158,6 +162,17 @@ internal fun WordSheet(
             }
         }
     }
+}
+
+/** Test hook: char offset in the sheet's sentence of the highlighted (tapped) occurrence, -1 if none. */
+internal val HighlightStartKey = SemanticsPropertyKey<Int>("HighlightStart")
+internal var SemanticsPropertyReceiver.highlightStart by HighlightStartKey
+
+/** Offset of the tapped occurrence of the word in the sentence; falls back to the first occurrence. */
+internal fun tappedOccurrence(sel: WordSelection): Int {
+    val at = sel.offsetInSentence
+    if (at >= 0 && sel.sentence.startsWith(sel.word, at)) return at
+    return sel.sentence.indexOf(sel.word)
 }
 
 private fun statusLabel(s: WordStatus) = when (s) {

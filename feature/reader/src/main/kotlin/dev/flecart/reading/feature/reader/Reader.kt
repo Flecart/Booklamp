@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -22,6 +23,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,7 +61,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,10 +72,19 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.flecart.reading.data.repo.AppGraph
+import dev.flecart.reading.model.DictEntry
+import dev.flecart.reading.model.Lexicon
 import dev.flecart.reading.model.Token
 import dev.flecart.reading.model.WordStatus
 import dev.flecart.reading.ui.Brand
+import dev.flecart.reading.text.Coverage
+import dev.flecart.reading.text.PreReading
+import dev.flecart.reading.ui.ReaderPrefs
 import dev.flecart.reading.ui.rememberSpeech
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,17 +120,33 @@ internal object ReaderTags {
     const val EXPLAIN_REPLY = "explain_reply"
     const val EXPLAIN_ERROR = "explain_error"
     const val AI_BANNER = "reader_ai_banner"
+    const val PRE_READING = "pre_reading"
+    const val PRE_READING_TOGGLE = "pre_reading_toggle"
+    const val PRE_READING_ADD_ALL = "pre_reading_add_all"
+    const val COVERAGE = "chapter_coverage"
+    const val KNOW_REST = "chapter_know_rest"
+    const val KNOW_REST_CONFIRM = "chapter_know_rest_confirm"
+    const val KNOW_REST_DIALOG = "chapter_know_rest_dialog"
+    const val SENTENCE_IN_SHEET = "word_sheet_sentence"
+    fun preReadingWord(w: String) = "pre_reading_word_$w"
+    fun preReadingAdd(w: String) = "pre_reading_add_$w"
     fun paragraph(i: Int) = "paragraph_$i"
     fun chapterItem(i: Int) = "chapter_item_$i"
 }
 
-internal const val MIN_FONT = 14f
-internal const val MAX_FONT = 32f
+internal const val MIN_FONT = ReaderPrefs.MIN_FONT_SP.toFloat()
+internal const val MAX_FONT = ReaderPrefs.MAX_FONT_SP.toFloat()
 private const val HEADER_ITEMS = 1
 private const val END_KEY = "chapter-end"
 
-/** What the user tapped: a word in its sentence and paragraph. */
-internal data class WordSelection(val word: String, val sentence: String, val paragraph: String, val chapterIndex: Int)
+/** What the user tapped: a word in its sentence and paragraph; [offsetInSentence] locates the tapped occurrence. */
+internal data class WordSelection(
+    val word: String,
+    val sentence: String,
+    val paragraph: String,
+    val chapterIndex: Int,
+    val offsetInSentence: Int = -1,
+)
 
 /** What the user long-pressed: the sentence around a word. */
 internal data class SentenceSelection(val word: String, val sentence: String, val paragraph: String)
@@ -126,14 +160,32 @@ internal fun ReaderContent(
     onChapterTalk: (bookId: Long, chapterIndex: Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val model = remember(graph, bookId) { ReaderModel(graph, bookId, scope) }
+    val lookedUp = rememberSaveable(bookId) { HashMap<Int, HashSet<String>>() }
+    val model = remember(graph, bookId) { ReaderModel(graph, bookId, scope, lookedUp) }
     LaunchedEffect(model) { model.start() }
     DisposableEffect(model) { onDispose { model.dispose() } }
 
     val statuses by remember(graph) { graph.words.statuses() }.collectAsState(initial = emptyMap())
     val lexicon = model.lexicon
-    var fontSize by rememberSaveable { mutableFloatStateOf(20f) }
-    var showPinyin by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    var fontSize by rememberSaveable { mutableFloatStateOf(ReaderPrefs.DEFAULT_FONT_SP.toFloat()) }
+    var showPinyin by rememberSaveable { mutableStateOf(ReaderPrefs.DEFAULT_PINYIN_UNKNOWN) }
+    // Settings defaults, read once off the main thread; skipped after a config change or once the user changed them here.
+    var prefsSettled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (prefsSettled) return@LaunchedEffect
+        val v = runCatching { withContext(Dispatchers.IO) { ReaderPrefs.read(context) } }.getOrNull()
+        if (!prefsSettled && v != null) {
+            fontSize = v.fontSp.toFloat()
+            showPinyin = v.pinyinUnknown
+        }
+        prefsSettled = true
+    }
+    fun persistPrefs() {
+        prefsSettled = true
+        val v = ReaderPrefs.Values(fontSp = fontSize.toInt(), pinyinUnknown = showPinyin)
+        graph.appScope.launch(Dispatchers.IO) { runCatching { ReaderPrefs.write(context, v) } }
+    }
     var showChapters by remember { mutableStateOf(false) }
     var wordSel by remember { mutableStateOf<WordSelection?>(null) }
     var sentenceSel by remember { mutableStateOf<SentenceSelection?>(null) }
@@ -156,9 +208,9 @@ internal fun ReaderContent(
                 onNext = model::next,
                 onChapters = { showChapters = true },
                 showPinyin = showPinyin,
-                onPinyin = { showPinyin = it },
+                onPinyin = { showPinyin = it; persistPrefs() },
                 fontSize = fontSize,
-                onFontSize = { fontSize = it.coerceIn(MIN_FONT, MAX_FONT) },
+                onFontSize = { fontSize = it.coerceIn(MIN_FONT, MAX_FONT); persistPrefs() },
             )
         },
     ) { pad ->
@@ -169,11 +221,17 @@ internal fun ReaderContent(
                         model = model,
                         open = open,
                         statuses = statuses,
+                        lexicon = lexicon,
                         fontSize = fontSize.sp,
                         showPinyin = showPinyin,
                         onWordTap = { para, token ->
                             val text = open.chapter.paragraphs[para]
-                            wordSel = WordSelection(token.text, sentenceAt(text, token.start), text, open.chapter.index)
+                            val span = sentenceSpanAt(text, token.start)
+                            model.noteLookup(open.chapter.index, token.text)
+                            wordSel = WordSelection(
+                                token.text, text.substring(span.first, span.last + 1), text, open.chapter.index,
+                                offsetInSentence = token.start - span.first,
+                            )
                         },
                         onWordLongPress = { para, token ->
                             val text = open.chapter.paragraphs[para]
@@ -215,7 +273,7 @@ internal fun ReaderContent(
             selection = sel,
             status = statuses[sel.word] ?: WordStatus.NEW,
             speech = speech,
-            scope = scope,
+            write = model::write,
             onDismiss = { wordSel = null },
         )
     }
@@ -259,7 +317,13 @@ private fun ReaderTopBar(
             IconButton(onClick = onNext, enabled = hasNext, modifier = Modifier.testTag(ReaderTags.NEXT)) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next chapter")
             }
-            IconToggleButton(checked = showPinyin, onCheckedChange = onPinyin, modifier = Modifier.testTag(ReaderTags.PINYIN)) {
+            IconToggleButton(
+                checked = showPinyin,
+                onCheckedChange = onPinyin,
+                modifier = Modifier.testTag(ReaderTags.PINYIN).semantics {
+                    contentDescription = if (showPinyin) "Hide pinyin 隐藏拼音" else "Show pinyin over new words 显示拼音"
+                },
+            ) {
                 Text(
                     "拼",
                     fontSize = 18.sp,
@@ -268,7 +332,10 @@ private fun ReaderTopBar(
                 )
             }
             Box {
-                IconButton(onClick = { fontMenu = true }, modifier = Modifier.testTag(ReaderTags.FONT)) {
+                IconButton(
+                    onClick = { fontMenu = true },
+                    modifier = Modifier.testTag(ReaderTags.FONT).semantics { contentDescription = "Text size 字号" },
+                ) {
                     Text("Aa", fontSize = 16.sp)
                 }
                 DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false }) {
@@ -298,6 +365,7 @@ private fun ChapterPage(
     model: ReaderModel,
     open: OpenChapter,
     statuses: Map<String, WordStatus>,
+    lexicon: Lexicon?,
     fontSize: TextUnit,
     showPinyin: Boolean,
     onWordTap: (paragraph: Int, token: Token) -> Unit,
@@ -309,14 +377,16 @@ private fun ChapterPage(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = if (open.startParagraph > 0) open.startParagraph + HEADER_ITEMS else 0)
 
     // Save the reading position as the user scrolls (debounced; the initial position is not re-saved).
-    LaunchedEffect(listState, chapter) {
+    // Emissions are tagged with this page's chapter, so a late save after a chapter switch is dropped by the model.
+    LaunchedEffect(listState, chapter.index) {
+        val chapterIndex = chapter.index
         snapshotFlow { listState.firstVisibleItemIndex }
             .map { (it - HEADER_ITEMS).coerceIn(0, lastParagraph) }
             .distinctUntilChanged()
             .drop(1)
-            .onEach { model.currentParagraph = it }
+            .onEach { model.onScrolled(chapterIndex, it) }
             .debounce(600)
-            .collect { model.savePosition(it) }
+            .collect { model.savePosition(chapterIndex, it) }
     }
     // Reaching the end card counts as having read the chapter.
     LaunchedEffect(listState, chapter) {
@@ -324,36 +394,56 @@ private fun ChapterPage(
         model.markEncountered(chapter)
     }
 
+    val allTokens = remember(chapter) { chapter.tokens.flatten() }
+    val preWords = remember(allTokens, statuses, lexicon) {
+        lexicon?.let { lex -> PreReading.rank(allTokens, { isKnownStatus(statuses[it]) }, lex, limit = PRE_READING_COUNT) }
+    }
+    val coverage = remember(allTokens, statuses) { Coverage.known(allTokens) { isKnownStatus(statuses[it]) } }
+
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().testTag(ReaderTags.LIST),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy((fontSize.value * 0.6f).dp),
     ) {
+        // The pre-reading card lives inside the header item so paragraph item indices stay fixed.
         item(key = "chapter-header") {
-            Text(
-                chapter.title,
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
-            )
+            Column {
+                Text(
+                    chapter.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+                )
+                if (!preWords.isNullOrEmpty()) {
+                    PreReadingCard(
+                        model = model,
+                        chapter = chapter,
+                        words = preWords,
+                        statuses = statuses,
+                    )
+                }
+            }
         }
         itemsIndexed(chapter.paragraphs, key = { i, _ -> i }, contentType = { _, _ -> if (showPinyin) "pinyin" else "text" }) { i, text ->
             val tokens = chapter.tokens[i]
             if (showPinyin) {
                 PinyinParagraph(
-                    index = i, tokens = tokens, statuses = statuses, pinyin = model.pinyin,
+                    index = i, tokens = tokens, statuses = statuses, lexicon = lexicon, pinyin = model.pinyin,
                     fontSize = fontSize, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             } else {
                 ParagraphText(
-                    index = i, text = text, tokens = tokens, statuses = statuses,
+                    index = i, text = text, tokens = tokens, statuses = statuses, lexicon = lexicon,
                     fontSize = fontSize, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             }
         }
         item(key = END_KEY) {
             EndOfChapterCard(
+                coverage = coverage,
                 hasNext = model.hasNext(),
+                restCount = { model.unlookedNewWords(chapter, statuses) },
+                onKnowRest = model::markRestKnown,
                 onChapterTalk = onChapterTalk,
                 onNext = model::next,
             )
@@ -361,8 +451,107 @@ private fun ChapterPage(
     }
 }
 
+private const val PRE_READING_COUNT = 8
+private const val PRE_READING_EXPAND_MIN = 3
+
+/** "Words to know first": the chapter's most useful unknown words, with pinyin, a gloss and add-to-review. */
 @Composable
-private fun EndOfChapterCard(hasNext: Boolean, onChapterTalk: () -> Unit, onNext: () -> Unit) {
+private fun PreReadingCard(
+    model: ReaderModel,
+    chapter: LoadedChapter,
+    words: List<String>,
+    statuses: Map<String, WordStatus>,
+) {
+    val graph = model.graph
+    var expanded by rememberSaveable(chapter.index) { mutableStateOf(words.size >= PRE_READING_EXPAND_MIN) }
+    val entries by produceState<Map<String, DictEntry>>(emptyMap(), words) {
+        value = runCatching { graph.dictionary.lookupMany(words) }.getOrNull()
+            ?.mapNotNull { (w, e) -> e.firstOrNull()?.let { w to it } }?.toMap().orEmpty()
+    }
+    fun add(word: String) = model.write {
+        val (sentence, _) = firstSentenceWith(chapter, word)
+        graph.cards.addCardsForWord(word, sentence, model.bookId, chapter.index)
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag(ReaderTags.PRE_READING),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = !expanded }.testTag(ReaderTags.PRE_READING_TOGGLE),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Words to know first 先学这些词",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+                )
+                Text(
+                    if (expanded) "Hide 收起" else "Show ${words.size} 展开",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (expanded) {
+                for (w in words) {
+                    val e = entries[w]
+                    val learning = statuses[w] == WordStatus.LEARNING
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag(ReaderTags.preReadingWord(w)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(w, style = MaterialTheme.typography.titleMedium, modifier = Modifier.widthIn(min = 56.dp))
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                            if (e != null) {
+                                Text(e.pinyin, style = MaterialTheme.typography.labelMedium, color = Brand.Seal, maxLines = 1)
+                                e.definitions.firstOrNull()?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        if (learning) {
+                            Icon(Icons.Filled.Check, contentDescription = "In review 已加入", tint = Brand.Flame,
+                                modifier = Modifier.padding(12.dp))
+                        } else {
+                            IconButton(onClick = { add(w) }, modifier = Modifier.testTag(ReaderTags.preReadingAdd(w))) {
+                                Icon(Icons.Filled.Add, contentDescription = "Add $w to review 加入复习")
+                            }
+                        }
+                    }
+                }
+                val pending = words.filter { statuses[it] != WordStatus.LEARNING }
+                TextButton(
+                    onClick = { pending.forEach(::add) },
+                    enabled = pending.isNotEmpty(),
+                    modifier = Modifier.align(Alignment.End).testTag(ReaderTags.PRE_READING_ADD_ALL),
+                ) { Text("Add all to review 全部加入复习") }
+            }
+        }
+    }
+}
+
+/** First sentence of [chapter] containing [word] as a token, and its paragraph; (null, -1) if absent. */
+internal fun firstSentenceWith(chapter: LoadedChapter, word: String): Pair<String?, Int> {
+    chapter.tokens.forEachIndexed { p, tokens ->
+        tokens.firstOrNull { it.isWord && it.text == word }?.let { t ->
+            val text = chapter.paragraphs[p]
+            val span = sentenceSpanAt(text, t.start)
+            return text.substring(span.first, span.last + 1) to p
+        }
+    }
+    return null to -1
+}
+
+@Composable
+private fun EndOfChapterCard(
+    coverage: Double,
+    hasNext: Boolean,
+    restCount: () -> List<String>,
+    onKnowRest: (List<String>) -> Unit,
+    onChapterTalk: () -> Unit,
+    onNext: () -> Unit,
+) {
+    var confirm by remember { mutableStateOf<List<String>?>(null) }
     Card(
         modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 48.dp).testTag(ReaderTags.CHAPTER_END),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -373,10 +562,21 @@ private fun EndOfChapterCard(hasNext: Boolean, onChapterTalk: () -> Unit, onNext
         ) {
             Text("本章完", style = MaterialTheme.typography.titleMedium, color = Brand.Flame)
             Text("End of chapter", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "You knew ${(coverage * 100).roundToInt()}% of this chapter",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(ReaderTags.COVERAGE),
+            )
             Spacer(Modifier.height(16.dp))
             Button(onClick = onChapterTalk, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.CHAPTER_TALK)) {
                 Text("Chapter talk with tutor 和老师聊这一章")
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { confirm = restCount() },
+                modifier = Modifier.fillMaxWidth().testTag(ReaderTags.KNOW_REST),
+            ) { Text("I know the rest 其余都认识") }
             if (hasNext) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onNext, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.NEXT_CHAPTER)) {
@@ -384,6 +584,27 @@ private fun EndOfChapterCard(hasNext: Boolean, onChapterTalk: () -> Unit, onNext
                 }
             }
         }
+    }
+    confirm?.let { words ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            modifier = Modifier.testTag(ReaderTags.KNOW_REST_DIALOG),
+            title = { Text("I know the rest 其余都认识") },
+            text = {
+                Text(
+                    if (words.isEmpty()) "No new words left in this chapter. 本章没有剩下的生词。"
+                    else "Mark ${words.size} new words you did not look up as known? 把没查过的 ${words.size} 个生词标为认识？",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { onKnowRest(words); confirm = null },
+                    enabled = words.isNotEmpty(),
+                    modifier = Modifier.testTag(ReaderTags.KNOW_REST_CONFIRM),
+                ) { Text("Mark known 标为认识") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel 取消") } },
+        )
     }
 }
 

@@ -18,7 +18,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import dev.flecart.reading.model.Lexicon
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -27,7 +37,6 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -44,6 +53,10 @@ import dev.flecart.reading.ui.Brand
 internal val TintedWordsKey = SemanticsPropertyKey<String>("TintedWords")
 internal var SemanticsPropertyReceiver.tintedWords by TintedWordsKey
 
+/** Test hook: comma-separated NEW single characters missing from the dictionary (dotted underline), in order. */
+internal val DottedWordsKey = SemanticsPropertyKey<String>("DottedWords")
+internal var SemanticsPropertyReceiver.dottedWords by DottedWordsKey
+
 internal fun tintFor(status: WordStatus): Color? = when (status) {
     WordStatus.NEW -> Brand.WordNew
     WordStatus.LEARNING -> Brand.WordLearning
@@ -54,6 +67,22 @@ internal fun tintFor(status: WordStatus): Color? = when (status) {
 internal fun displayStatus(word: String, statuses: Map<String, WordStatus>): WordStatus =
     statuses[word] ?: WordStatus.NEW
 
+/** How a token is marked in the text. */
+internal enum class Mark { NONE, NEW, LEARNING, UNLISTED }
+
+/**
+ * NEW dictionary words get the NEW tint; a NEW token that is not a dictionary word (the segmenter's single-char
+ * fallback, often part of a name) only gets a light dotted underline. A null [lexicon] (still loading) trusts tokens.
+ */
+internal fun markFor(t: Token, statuses: Map<String, WordStatus>, lexicon: Lexicon?): Mark {
+    if (!t.isWord) return Mark.NONE
+    return when (displayStatus(t.text, statuses)) {
+        WordStatus.LEARNING -> Mark.LEARNING
+        WordStatus.KNOWN, WordStatus.IGNORED -> Mark.NONE
+        WordStatus.NEW -> if (lexicon == null || lexicon.contains(t.text)) Mark.NEW else Mark.UNLISTED
+    }
+}
+
 internal fun readerTextStyle(fontSize: TextUnit, color: Color) = TextStyle(
     fontSize = fontSize,
     lineHeight = fontSize * 1.75f,
@@ -61,9 +90,12 @@ internal fun readerTextStyle(fontSize: TextUnit, color: Color) = TextStyle(
     letterSpacing = 0.02.em,
 )
 
+private class MarkedRange(val start: Int, val end: Int, val mark: Mark)
+
 /**
- * One paragraph as a single Text: word tokens are tinted by status with background spans; taps are
- * resolved to a token through the text layout. This keeps a 100-token paragraph at one composable.
+ * One paragraph as a single Text. Word tokens are marked by status with rounded per-word backgrounds drawn
+ * behind the text (inset so adjacent words stay visibly separate); taps are resolved to a token through the
+ * text layout. This keeps a 100-token paragraph at one composable.
  */
 @Composable
 internal fun ParagraphText(
@@ -71,44 +103,109 @@ internal fun ParagraphText(
     text: String,
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
+    lexicon: Lexicon?,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
     onLongPress: (Token) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val built = remember(text, tokens, statuses, fontSize) {
-        val tinted = ArrayList<String>()
-        val annotated = buildAnnotatedString {
+    val annotated = remember(text, fontSize) {
+        buildAnnotatedString {
             pushStyle(ParagraphStyle(textIndent = TextIndent(firstLine = (fontSize.value * 2).sp)))
             append(text)
-            for (t in tokens) {
-                if (!t.isWord) continue
-                val tint = tintFor(displayStatus(t.text, statuses)) ?: continue
-                addStyle(SpanStyle(background = tint), t.start, t.end)
-                tinted += t.text
-            }
             pop()
         }
-        annotated to tinted.joinToString(",")
     }
-    val layoutHolder = remember { arrayOfNulls<TextLayoutResult>(1) }
+    val marks = remember(tokens, statuses, lexicon) {
+        tokens.mapNotNull { t -> markFor(t, statuses, lexicon).takeIf { it != Mark.NONE }?.let { MarkedRange(t.start, t.end, it) } }
+    }
+    val tinted = remember(marks) {
+        marks.filter { it.mark == Mark.NEW || it.mark == Mark.LEARNING }.joinToString(",") { text.substring(it.start, it.end) }
+    }
+    val dotted = remember(marks) {
+        marks.filter { it.mark == Mark.UNLISTED }.joinToString(",") { text.substring(it.start, it.end) }
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val tap by rememberUpdatedState(onTap)
     val longPress by rememberUpdatedState(onLongPress)
+    val underline = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     Text(
-        text = built.first,
+        text = annotated,
         style = readerTextStyle(fontSize, LocalContentColor.current),
-        onTextLayout = { layoutHolder[0] = it },
+        onTextLayout = { layout = it },
         modifier = modifier
             .fillMaxWidth()
             .testTag(ReaderTags.paragraph(index))
-            .semantics { tintedWords = built.second }
+            .semantics {
+                tintedWords = tinted
+                dottedWords = dotted
+            }
+            .drawWithCache {
+                val l = layout
+                val fontPx = fontSize.toPx()
+                val inset = 1.5.dp.toPx()
+                val radius = CornerRadius(4.dp.toPx())
+                val shapes = if (l == null || l.layoutInput.text.length != text.length) emptyList() else marks.flatMap { m ->
+                    lineRects(l, m.start, m.end, fontPx).map { it to m.mark }
+                }
+                val dash = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))
+                val stroke = 1.5.dp.toPx()
+                onDrawBehind {
+                    for ((r, mark) in shapes) {
+                        when (mark) {
+                            Mark.NEW, Mark.LEARNING -> drawRoundRect(
+                                color = if (mark == Mark.NEW) Brand.WordNew else Brand.WordLearning,
+                                topLeft = Offset(r.left + inset, r.top),
+                                size = Size((r.width - 2 * inset).coerceAtLeast(1f), r.height),
+                                cornerRadius = radius,
+                            )
+                            Mark.UNLISTED -> drawLine(
+                                color = underline,
+                                start = Offset(r.left + inset, r.bottom),
+                                end = Offset(r.right - inset, r.bottom),
+                                strokeWidth = stroke,
+                                pathEffect = dash,
+                            )
+                            Mark.NONE -> Unit
+                        }
+                    }
+                }
+            }
             .pointerInput(tokens) {
                 detectTapGestures(
-                    onTap = { pos -> tokenAt(layoutHolder[0], tokens, pos)?.let(tap) },
-                    onLongPress = { pos -> tokenAt(layoutHolder[0], tokens, pos)?.let(longPress) },
+                    onTap = { pos -> tokenAt(layout, tokens, pos)?.let(tap) },
+                    onLongPress = { pos -> tokenAt(layout, tokens, pos)?.let(longPress) },
                 )
             },
     )
+}
+
+/** One rect per visual line covered by chars [start, end), vertically fitted to the glyphs rather than the tall line box. */
+private fun lineRects(layout: TextLayoutResult, start: Int, end: Int, fontPx: Float): List<Rect> {
+    val out = ArrayList<Rect>(1)
+    var line = -1
+    var left = 0f
+    var right = 0f
+    fun flush() {
+        if (line < 0) return
+        val baseline = layout.getLineBaseline(line)
+        out += Rect(left, baseline - fontPx * 1.0f, right, baseline + fontPx * 0.25f)
+    }
+    for (i in start until end.coerceAtMost(layout.layoutInput.text.length)) {
+        val box = layout.getBoundingBox(i)
+        val l = layout.getLineForOffset(i)
+        if (l != line) {
+            flush()
+            line = l
+            left = box.left
+            right = box.right
+        } else {
+            left = minOf(left, box.left)
+            right = maxOf(right, box.right)
+        }
+    }
+    flush()
+    return out
 }
 
 /** Resolves a pointer position to the word token under it, or null (punctuation, margins, line ends). */
@@ -144,6 +241,7 @@ internal fun PinyinParagraph(
     index: Int,
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
+    lexicon: Lexicon?,
     pinyin: Map<String, String>,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
@@ -156,20 +254,30 @@ internal fun PinyinParagraph(
         lineHeight = (fontSize.value * 0.7f).sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    val underline = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    // A 1dp gap between words so adjacent highlighted words stay separate.
+    val wordShape = Modifier.padding(horizontal = 1.dp)
     FlowRow(modifier.fillMaxWidth().testTag(ReaderTags.paragraph(index)).padding(start = (fontSize.value * 2).dp)) {
         for (t in tokens) {
-            val status = if (t.isWord) displayStatus(t.text, statuses) else null
-            val tint = status?.let(::tintFor)
+            val mark = markFor(t, statuses, lexicon)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = if (t.isWord) Modifier.combinedClickable(onClick = { onTap(t) }, onLongClick = { onLongPress(t) }) else Modifier,
             ) {
-                val py = if (status == WordStatus.NEW) pinyin[t.text].orEmpty() else ""
+                val py = if (mark == Mark.NEW) pinyin[t.text].orEmpty() else ""
                 Text(py, style = pinyinStyle, maxLines = 1)
                 Text(
                     AnnotatedString(t.text),
                     style = style,
-                    modifier = if (tint != null) Modifier.background(tint) else Modifier,
+                    modifier = when (mark) {
+                        Mark.NEW -> wordShape.background(Brand.WordNew, RoundedCornerShape(4.dp))
+                        Mark.LEARNING -> wordShape.background(Brand.WordLearning, RoundedCornerShape(4.dp))
+                        Mark.UNLISTED -> wordShape.drawBehind {
+                            drawLine(underline, Offset(0f, size.height), Offset(size.width, size.height), 1.5.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())))
+                        }
+                        Mark.NONE -> Modifier
+                    },
                 )
             }
         }
