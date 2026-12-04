@@ -132,7 +132,6 @@ internal fun ReaderContent(
 
     val statuses by remember(graph) { graph.words.statuses() }.collectAsState(initial = emptyMap())
     val lexicon = model.lexicon
-    val inLexicon: (String) -> Boolean = remember(lexicon) { { w -> lexicon?.contains(w) ?: false } }
     var fontSize by rememberSaveable { mutableFloatStateOf(20f) }
     var showPinyin by rememberSaveable { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
@@ -170,7 +169,6 @@ internal fun ReaderContent(
                         model = model,
                         open = open,
                         statuses = statuses,
-                        inLexicon = inLexicon,
                         fontSize = fontSize.sp,
                         showPinyin = showPinyin,
                         onWordTap = { para, token ->
@@ -300,7 +298,6 @@ private fun ChapterPage(
     model: ReaderModel,
     open: OpenChapter,
     statuses: Map<String, WordStatus>,
-    inLexicon: (String) -> Boolean,
     fontSize: TextUnit,
     showPinyin: Boolean,
     onWordTap: (paragraph: Int, token: Token) -> Unit,
@@ -344,12 +341,12 @@ private fun ChapterPage(
             val tokens = chapter.tokens[i]
             if (showPinyin) {
                 PinyinParagraph(
-                    index = i, tokens = tokens, statuses = statuses, inLexicon = inLexicon, pinyin = model.pinyin,
+                    index = i, tokens = tokens, statuses = statuses, pinyin = model.pinyin,
                     fontSize = fontSize, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             } else {
                 ParagraphText(
-                    index = i, text = text, tokens = tokens, statuses = statuses, inLexicon = inLexicon,
+                    index = i, text = text, tokens = tokens, statuses = statuses,
                     fontSize = fontSize, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             }

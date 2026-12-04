@@ -50,14 +50,9 @@ internal fun tintFor(status: WordStatus): Color? = when (status) {
     WordStatus.KNOWN, WordStatus.IGNORED -> null
 }
 
-/**
- * Status of a word token for display. Words missing from the status map are NEW, but only dictionary
- * words get the NEW tint (names and stray characters stay plain).
- */
-internal fun displayStatus(word: String, statuses: Map<String, WordStatus>, inLexicon: (String) -> Boolean): WordStatus? {
-    val s = statuses[word] ?: WordStatus.NEW
-    return if (s == WordStatus.NEW && !inLexicon(word)) null else s
-}
+/** Status of a word token for display: words missing from the status map are NEW. */
+internal fun displayStatus(word: String, statuses: Map<String, WordStatus>): WordStatus =
+    statuses[word] ?: WordStatus.NEW
 
 internal fun readerTextStyle(fontSize: TextUnit, color: Color) = TextStyle(
     fontSize = fontSize,
@@ -76,20 +71,19 @@ internal fun ParagraphText(
     text: String,
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
-    inLexicon: (String) -> Boolean,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
     onLongPress: (Token) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val built = remember(text, tokens, statuses, inLexicon, fontSize) {
+    val built = remember(text, tokens, statuses, fontSize) {
         val tinted = ArrayList<String>()
         val annotated = buildAnnotatedString {
             pushStyle(ParagraphStyle(textIndent = TextIndent(firstLine = (fontSize.value * 2).sp)))
             append(text)
             for (t in tokens) {
                 if (!t.isWord) continue
-                val tint = displayStatus(t.text, statuses, inLexicon)?.let(::tintFor) ?: continue
+                val tint = tintFor(displayStatus(t.text, statuses)) ?: continue
                 addStyle(SpanStyle(background = tint), t.start, t.end)
                 tinted += t.text
             }
@@ -150,7 +144,6 @@ internal fun PinyinParagraph(
     index: Int,
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
-    inLexicon: (String) -> Boolean,
     pinyin: Map<String, String>,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
@@ -165,7 +158,7 @@ internal fun PinyinParagraph(
     )
     FlowRow(modifier.fillMaxWidth().testTag(ReaderTags.paragraph(index)).padding(start = (fontSize.value * 2).dp)) {
         for (t in tokens) {
-            val status = if (t.isWord) displayStatus(t.text, statuses, inLexicon) else null
+            val status = if (t.isWord) displayStatus(t.text, statuses) else null
             val tint = status?.let(::tintFor)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,

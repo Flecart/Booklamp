@@ -67,7 +67,7 @@ internal class ReaderModel(
     /** Paragraph currently at the top of the screen (updated immediately; saved debounced). */
     var currentParagraph = 0
 
-    private var lexiconLoad: Deferred<Lexicon>? = null
+    private var lexiconLoad: Deferred<Result<Lexicon>>? = null
     private val cache = object : LinkedHashMap<Int, LoadedChapter>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, LoadedChapter>?) = size > 4
     }
@@ -77,7 +77,8 @@ internal class ReaderModel(
 
     fun start() {
         if (lexiconLoad != null) return
-        lexiconLoad = scope.async { graph.dictionary.lexicon().also { lexicon = it } }
+        // Failures are carried in the Result so they surface as an error state instead of cancelling [scope].
+        lexiconLoad = scope.async { runCatching { graph.dictionary.lexicon() }.onSuccess { lexicon = it } }
         scope.launch {
             try {
                 chapters = graph.library.chapters(bookId)
@@ -175,7 +176,7 @@ internal class ReaderModel(
     private suspend fun load(index: Int): LoadedChapter {
         cache[index]?.let { return it }
         val parsed = graph.library.chapter(bookId, index)
-        val lex = lexiconLoad!!.await()
+        val lex = lexiconLoad!!.await().getOrThrow()
         val tokens = withContext(Dispatchers.Default) {
             val seg = Segmenter(lex)
             parsed.paragraphs.map { seg.segment(it) }
