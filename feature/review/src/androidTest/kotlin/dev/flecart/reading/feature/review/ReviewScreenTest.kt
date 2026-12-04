@@ -178,9 +178,25 @@ class ReviewScreenTest {
         var done = 0
         launch(Card(1, "竟然", CardType.AUDIO, null, null, null, SrsState(dueMillis = now + 86_400_000L)), onDone = { done++ })
         rule.onNodeWithTag(ReviewTags.EMPTY).assertIsDisplayed()
-        rule.onNodeWithText("All done").assertIsDisplayed()
-        rule.onNodeWithText("今天复习完了").assertIsDisplayed()
+        rule.onNodeWithText("All done 今天复习完了").assertIsDisplayed()
         rule.onNodeWithText("No cards are due right now.").assertIsDisplayed()
+        rule.onNodeWithTag(ReviewTags.DONE).performClick()
+        assertEquals(1, done)
+    }
+
+    @Test fun entryPoint_usesLocalAppGraphAndRealSpeech() {
+        val graph = FakeAppGraph().apply { cardList.value = listOf(card(1, "竟然", CardType.WORD_IN_CONTEXT)) }
+        var done = 0
+        rule.setContent {
+            ShudengTheme(dark = false) {
+                CompositionLocalProvider(LocalAppGraph provides graph) { ReviewScreen(onDone = { done++ }) }
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag(ReviewTags.PROMPT)).fetchSemanticsNodes().isNotEmpty() }
+        reveal()
+        rule.onNodeWithTag(ReviewTags.rate(Rating.EASY)).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag(ReviewTags.EMPTY)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, graph.cardList.value.single().srs.reps)
         rule.onNodeWithTag(ReviewTags.DONE).performClick()
         assertEquals(1, done)
     }

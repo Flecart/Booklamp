@@ -408,7 +408,7 @@ private fun Answer(card: Card, entries: List<DictEntry>?, typed: String?, speake
             val ok = answerMatches(typed, card.word, entries?.firstOrNull()?.traditional)
             Text(
                 if (ok) "✓ Correct 对了" else "✗ You wrote: $typed",
-                color = if (ok) Color(0xFF2E7D32) else Brand.Seal,
+                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
             )
@@ -451,7 +451,7 @@ private fun RatingRow(preview: Map<Rating, SrsState>?, at: Long, busy: Boolean, 
                 Rating.EASY -> "容易" to "Easy"
             }
             val (bg, fg) = when (r) {
-                Rating.AGAIN -> Brand.Seal to Color.White
+                Rating.AGAIN -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.onTertiary
                 Rating.HARD -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurface
                 Rating.GOOD -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
                 Rating.EASY -> Brand.Flame to Brand.Ink
@@ -481,9 +481,11 @@ private fun DoneState(v: SessionView, onDone: () -> Unit) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
             Lamp(Modifier.size(96.dp))
             Spacer(Modifier.height(24.dp))
-            Text("All done", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(4.dp))
-            Text("今天复习完了", style = CjkSentence, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "All done 今天复习完了",
+                style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 36.sp),
+                textAlign = TextAlign.Center,
+            )
             Spacer(Modifier.height(20.dp))
             val summary = if (v.reviewed + v.skipped == 0) "No cards are due right now." else buildString {
                 append("Reviewed ${v.reviewed} card"); if (v.reviewed != 1) append('s')
