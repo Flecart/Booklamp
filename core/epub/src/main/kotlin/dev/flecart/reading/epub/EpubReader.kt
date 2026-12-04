@@ -108,7 +108,7 @@ internal class EpubReader(private val zip: ZipFile, private val fallbackTitle: S
                 ?: "Chapter ${chapters.size + 1}"
             var paragraphs = extracted.paragraphs
             // The body heading usually repeats the chapter title; don't show it twice.
-            if (paragraphs.size > 1 && paragraphs[0] == chapterTitle) paragraphs = paragraphs.drop(1)
+            if (paragraphs.size > 1 && sameText(paragraphs[0], chapterTitle)) paragraphs = paragraphs.drop(1)
             chapters += ParsedChapter(index = chapters.size, title = chapterTitle, paragraphs = paragraphs)
         }
         if (chapters.isEmpty()) throw EpubException("EPUB contains no readable text chapters")
@@ -121,6 +121,12 @@ internal class EpubReader(private val zip: ZipFile, private val fallbackTitle: S
             coverImage = coverImage,
             chapters = chapters,
         )
+    }
+
+    /** Equality ignoring whitespace differences (NBSP vs space, U+3000, runs). */
+    private fun sameText(a: String, b: String): Boolean {
+        fun key(s: String) = s.replace('\u00A0', ' ').replace('\u3000', ' ').split(WS).filter { it.isNotEmpty() }.joinToString(" ")
+        return key(a) == key(b)
     }
 
     private fun ext(path: String) = path.substringAfterLast('/').substringAfterLast('.', "").lowercase()

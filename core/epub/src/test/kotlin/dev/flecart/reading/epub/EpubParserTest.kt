@@ -117,7 +117,8 @@ $doctype
         assertEquals("第二章 相遇", book.chapters[0].title)
         assertEquals(listOf("相遇的时候。"), book.chapters[0].paragraphs)
         assertEquals("第一章 开始", book.chapters[1].title)
-        assertEquals(listOf("第一章 开始", "他走了。", "她来了。"), book.chapters[1].paragraphs)
+        // leading heading equal to the title (modulo NBSP vs space) is not repeated as a paragraph
+        assertEquals(listOf("他走了。", "她来了。"), book.chapters[1].paragraphs)
         // not in the TOC: falls back to the first heading, which is then not repeated as a paragraph
         assertEquals("第三章 无目录", book.chapters[2].title)
         assertEquals(listOf("没有目录的章节。"), book.chapters[2].paragraphs)
@@ -381,6 +382,10 @@ $doctype
         val book = EpubParser.parse(f)
         assertTrue(book.title.isNotBlank())
         assertTrue(book.chapters.isNotEmpty())
+        assertTrue(book.coverImage != null && book.coverImage!!.isNotEmpty())
+        // the free chapters keep their nav titles ("第1章 ...")
+        assertTrue(book.chapters.any { it.title.startsWith("第1章") })
+        assertTrue(book.chapters.count { Regex("^第\\d+章").containsMatchIn(it.title) } >= 10)
         book.chapters.forEachIndexed { i, c ->
             assertEquals(i, c.index)
             assertTrue(c.title.isNotBlank())
