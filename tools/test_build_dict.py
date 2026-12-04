@@ -97,6 +97,8 @@ class IdiomParseTest(unittest.TestCase):
                          "yi1 chuan2 shi2 , shi2 chuan2 bai3")
         self.assertEqual(bd.parse_idiom(self.item("八仙过海，各显神通", "bā xiān guò hǎi,\u3000gè xiǎn shén tōng")).pinyin,
                          "ba1 xian1 guo4 hai3 , ge4 xian3 shen2 tong1")
+        self.assertEqual(bd.parse_idiom(self.item("陈师鞠旅", "chén shī jǖ lǚ")).pinyin, "chen2 shi1 ju1 lu:3")
+        self.assertEqual(bd.parse_idiom(self.item("打鸭子上架", "dǎ yā zi shàng jià")).pinyin, "da3 ya1 zi5 shang4 jia4")
 
     def test_definition_separator_is_removed(self):
         self.assertEqual(bd.parse_idiom(self.item("不远万里", "bù yuǎn wàn lǐ", "甲\u001f乙")).explanation, "甲 乙")
@@ -112,6 +114,7 @@ class IdiomParseTest(unittest.TestCase):
             self.item("兵藏武库，马入华山", "bīng cáng wǔ kù mǎ rù huà shān"),  # comma missing in pinyin
             self.item("不远万里", "bù yuǎn wàn lǐ", "  "),
             self.item("ABCD", "a b c d"),
+            self.item("水中捉月", "shui zhong zhuo yue"),          # no tone marks at all
         ):
             self.assertIsNone(bd.parse_idiom(item), item)
 

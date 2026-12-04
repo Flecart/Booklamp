@@ -171,7 +171,8 @@ def _is_han(ch: str) -> bool:
 
 def parse_idiom(item: object) -> Idiom | None:
     """One idiom.json item -> Idiom, or None if malformed. The word must be Han characters, optionally split
-    into clauses by '，', and the tone-marked pinyin must have exactly one syllable per character."""
+    into clauses by '，', and the tone-marked pinyin must have exactly one syllable per character and at least
+    one tone mark (a few source readings have none at all)."""
     if not isinstance(item, dict):
         return None
     word, pinyin, explanation = item.get("word"), item.get("pinyin"), item.get("explanation")
@@ -195,7 +196,9 @@ def parse_idiom(item: object) -> Idiom | None:
         syllable = marked_syllable_to_numbered(tok)
         if syllable is None:
             return None
-        numbered.append(syllable)
+        numbered.append(re.sub("^([jqxy])u:", r"\1u", syllable))  # source sometimes writes jǜ for jù
+    if all(s.endswith("5") for s in numbered if s != ","):
+        return None
     return Idiom(word, " ".join(numbered), explanation)
 
 
