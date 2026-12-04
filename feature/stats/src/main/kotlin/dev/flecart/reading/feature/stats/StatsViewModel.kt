@@ -16,13 +16,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import java.util.concurrent.ConcurrentHashMap
 
 /** One bar of the reviews chart. [dayStartMillis] is local midnight. */
 internal data class DayCount(val dayStartMillis: Long, val count: Int)
@@ -79,24 +83,27 @@ private class SegmentedChapter(
     /** word -> first sentence (by token position) containing it. */
     val firstSentence: Map<String, String>,
     /** Pre-learn ranking frozen at first computation so rows don't move under the user's finger. */
-    var preLearn: List<PreLearnWord>? = null,
+    @Volatile var preLearn: List<PreLearnWord>? = null,
 )
 
-internal class StatsViewModel(private val graph: AppGraph, private val nowMillis: Long) : ViewModel() {
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class StatsViewModel(private val graph: AppGraph, nowMillis: Long) : ViewModel() {
 
-    private val chapterCache = HashMap<Pair<Long, Int>, SegmentedChapter>()
-    private val failures = HashMap<Pair<Long, Int>, String>()
+    // Accessed from Dispatchers.Default (the ui flow) and the segmentation coroutines.
+    private val chapterCache = ConcurrentHashMap<Pair<Long, Int>, SegmentedChapter>()
+    private val failures = ConcurrentHashMap<Pair<Long, Int>, String>()
+    private val started: MutableSet<Pair<Long, Int>> = ConcurrentHashMap.newKeySet()
     private val cacheMutex = Mutex()
-    private var lexicon: Lexicon? = null
-    private val started = HashSet<Pair<Long, Int>>()
+    @Volatile private var lexicon: Lexicon? = null
 
-    /** Bumped whenever a chapter finishes segmenting, to recombine the UI state. */
+    private val now = MutableStateFlow(nowMillis)
+    /** Bumped whenever a chapter finishes segmenting (or pre-learn lists are reset), to recombine the UI state. */
     private val cacheVersion = MutableStateFlow(0)
     private val reviews = MutableStateFlow<List<DayCount>?>(null)
 
-    // Declared after all state above: stateIn(Eagerly) on Main.immediate runs during construction.
+    // Declared after all state above: stateIn(Eagerly) starts collecting during construction.
     val ui: StateFlow<StatsUi> = combine(
-        combine(graph.words.knownCount(), graph.cards.dueCount(nowMillis), reviews) { k, d, r -> Triple(k, d, r) },
+        combine(graph.words.knownCount(), now.flatMapLatest { graph.cards.dueCount(it) }, reviews) { k, d, r -> Triple(k, d, r) },
         graph.library.books(),
         graph.words.statuses(),
         cacheVersion,
@@ -110,9 +117,23 @@ internal class StatsViewModel(private val graph: AppGraph, private val nowMillis
             books = books.map { BookCoverageUi(it, coverageFor(it, statuses)) },
             statuses = statuses,
         )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, StatsUi())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, StatsUi())
 
-    init {
+    init { loadReviews(nowMillis) }
+
+    /**
+     * Called each time the screen is (re)entered: the ViewModel may outlive a visit, so move "now"
+     * forward, reload the chart/streak and re-rank pre-learn lists (segmentation stays cached).
+     */
+    fun refresh(nowMillis: Long) {
+        if (nowMillis == now.value) return
+        now.value = nowMillis
+        loadReviews(nowMillis)
+        chapterCache.values.forEach { it.preLearn = null }
+        cacheVersion.update { it + 1 }
+    }
+
+    private fun loadReviews(nowMillis: Long) {
         viewModelScope.launch {
             reviews.value = runCatching {
                 graph.cards.reviewsPerDay(STREAK_DAYS, nowMillis).map { (d, c) -> DayCount(d, c) }
@@ -150,33 +171,31 @@ internal class StatsViewModel(private val graph: AppGraph, private val nowMillis
     private fun ensureSegmented(book: BookSummary) {
         val key = book.id to book.currentChapter
         if (!started.add(key)) return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             try {
                 val lex = cacheMutex.withLock { lexicon ?: graph.dictionary.lexicon().also { lexicon = it } }
                 val chapter = graph.library.chapter(book.id, book.currentChapter)
-                val seg = withContext(Dispatchers.Default) {
-                    val segmenter = Segmenter(lex)
-                    val tokens = ArrayList<Token>()
-                    val firstSentence = HashMap<String, String>()
-                    for (p in chapter.paragraphs) {
-                        val pt = segmenter.segment(p)
-                        val spans = Sentences.split(p)
-                        for (t in pt) {
-                            if (t.isWord && t.text !in firstSentence) {
-                                val span = spans.firstOrNull { t.start >= it.start && t.start < it.end }
-                                if (span != null) firstSentence[t.text] = p.substring(span.start, span.end)
-                            }
+                val segmenter = Segmenter(lex)
+                val tokens = ArrayList<Token>()
+                val firstSentence = HashMap<String, String>()
+                for (p in chapter.paragraphs) {
+                    val pt = segmenter.segment(p)
+                    val spans = Sentences.split(p)
+                    for (t in pt) {
+                        if (t.isWord && t.text !in firstSentence) {
+                            val span = spans.firstOrNull { t.start >= it.start && t.start < it.end }
+                            if (span != null) firstSentence[t.text] = p.substring(span.start, span.end)
                         }
-                        tokens += pt
                     }
-                    SegmentedChapter(book.id, chapter.index, chapter.title, tokens, firstSentence)
+                    tokens += pt
                 }
-                chapterCache[key] = seg
+                chapterCache[key] = SegmentedChapter(book.id, chapter.index, chapter.title, tokens, firstSentence)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
                 failures[key] = e.message ?: "Couldn't read this chapter"
             }
-            cacheVersion.value++
+            cacheVersion.update { it + 1 }
         }
     }
 

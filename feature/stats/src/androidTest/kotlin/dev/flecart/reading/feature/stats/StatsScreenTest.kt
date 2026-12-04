@@ -153,4 +153,22 @@ class StatsScreenTest {
         waitForTag("reviews_chart")
         rule.onNodeWithTag("reviews_chart").assertIsDisplayed()
     }
+
+    @Test
+    fun frozenEntryPointReadsGraphFromCompositionLocal() {
+        fake = FakeAppGraph().apply {
+            bookId = seedBook("长安的荔枝", listOf(chapter0, chapter1))
+            books.value = books.value.map { it.copy(currentChapter = 1) }
+            wordStatus.value = statuses
+        }
+        rule.setContent {
+            ShudengTheme(dark = false) {
+                CompositionLocalProvider(LocalAppGraph provides fake) { StatsScreen() }
+            }
+        }
+        waitForTag("coverage_$bookId")
+        rule.onNodeWithTag("tile_known").assertTextEquals("5")
+        rule.onNodeWithTag("reviews_chart").assertExists()
+        rule.onNodeWithTag("coverage_$bookId").assertTextEquals("53.3%")
+    }
 }

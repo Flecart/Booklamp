@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -29,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -67,6 +69,7 @@ internal fun StatsContent(graph: AppGraph, nowMillis: Long) {
         key = "stats-${System.identityHashCode(graph)}",
         factory = remember(graph, nowMillis) { StatsViewModel.Factory(graph, nowMillis) },
     )
+    LaunchedEffect(vm, nowMillis) { vm.refresh(nowMillis) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     StatsBody(ui = ui, onAdd = vm::addToReview)
 }
@@ -276,7 +279,7 @@ private fun BookCoverageCard(item: BookCoverageUi, statuses: Map<String, WordSta
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                CoverageBar(s.coverage, Modifier.fillMaxWidth().height(22.dp).testTag("coverage_bar_${book.id}"))
+                CoverageBar(s.coverage, Modifier.fillMaxWidth().height(40.dp).testTag("coverage_bar_${book.id}"))
 
                 if (s.preLearn.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
@@ -304,20 +307,21 @@ private fun CoverageBar(fraction: Double, modifier: Modifier) {
     val track = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f)
     val marker = MaterialTheme.colorScheme.onSurface
     val fill = if (fraction >= TARGET_COVERAGE) Brand.Flame else Brand.Flame.copy(alpha = 0.75f)
+    val measurer = rememberTextMeasurer()
+    val labelStyle = TextStyle(fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Canvas(modifier.semantics { contentDescription = "Coverage ${formatPercent(fraction)}, target 95%" }) {
-        val barH = size.height * 0.5f
-        val y = (size.height - barH) / 2f
+        val label = measurer.measure("95%", labelStyle)
+        val markerH = size.height - label.size.height - 2.dp.toPx()
+        val barH = markerH * 0.5f
+        val y = (markerH - barH) / 2f
         val r = CornerRadius(barH / 2f, barH / 2f)
         drawRoundRect(track, Offset(0f, y), Size(size.width, barH), r)
         val w = (size.width * fraction.toFloat().coerceIn(0f, 1f))
         if (w > 0f) drawRoundRect(fill, Offset(0f, y), Size(w, barH), r)
         val mx = size.width * TARGET_COVERAGE.toFloat()
-        drawLine(marker, Offset(mx, 0f), Offset(mx, size.height), strokeWidth = 2.dp.toPx())
-    }
-    Row(Modifier.fillMaxWidth()) {
-        Spacer(Modifier.weight(0.95f - 0.05f))
-        Text("95%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.weight(0.05f))
+        drawLine(marker, Offset(mx, 0f), Offset(mx, markerH), strokeWidth = 2.dp.toPx())
+        val lx = (mx - label.size.width / 2f).coerceAtMost(size.width - label.size.width)
+        drawText(label, topLeft = Offset(lx, markerH + 2.dp.toPx()))
     }
 }
 
@@ -345,7 +349,10 @@ private fun PreLearnRow(bookId: Long, chapterIndex: Int, w: PreLearnWord, status
                 Text(if (status == WordStatus.LEARNING) "In review" else "Known")
             }
         } else {
-            FilledTonalButton(onClick = { onAdd(bookId, chapterIndex, w) }, modifier = Modifier.testTag("add_${bookId}_${w.word}")) {
+            FilledTonalButton(
+                onClick = { onAdd(bookId, chapterIndex, w) },
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Brand.Flame, contentColor = Brand.Ink),
+                modifier = Modifier.testTag("add_${bookId}_${w.word}")) {
                 Text("Add to review")
             }
         }
