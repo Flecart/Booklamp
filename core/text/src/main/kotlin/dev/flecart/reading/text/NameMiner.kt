@@ -80,6 +80,8 @@ object NameMiner {
         if (kind == null || body.any { it in FUNCTION_CHARS }) return null
         // An everyday word plus a suffix character is a phrase (可能会, 房间门), not a place or group.
         if (kind != TermKind.NAME && body.size >= 2 && isEveryday(String(body, 0, body.size), lexicon)) return null
+        // A surname plus a dictionary word is a person by title (柯 + 掌门), not a place or group.
+        if (kind != TermKind.NAME && cps.size >= 3 && first in SURNAMES && lexicon.frequencyRank(String(cps, 1, cps.size - 1)) != null) return null
         return kind
     }
 

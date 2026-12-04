@@ -19,7 +19,7 @@ class NameMinerTest {
             "门口" to 2370, "站" to 900, "雪" to 2048, "很" to 30, "大" to 33, "那天" to 1500, "想起" to 2100,
             "话" to 400, "没有" to 20, "说话" to 600, "笑" to 500, "小姐" to 1988, "张开" to 5000, "嘴" to 1200,
             "城" to 361, "宗" to 2638, "山" to 294, "远" to 581, "青" to 1570, "剑" to 623, "白" to 636, "露" to 3035,
-            "张" to 200, "可能" to 250, "房间" to 1100, "回来" to 700, "终于" to 800, "又" to 60, "等" to 90, "听说" to 1000, "地方" to 300,
+            "张" to 200, "掌门" to 4200, "可能" to 250, "房间" to 1100, "回来" to 700, "终于" to 800, "又" to 60, "等" to 90, "听说" to 1000, "地方" to 300,
         ),
     )
 
@@ -109,6 +109,18 @@ class NameMinerTest {
         val terms = mined(chapters).keys
         for (bad in listOf("可能会", "房间门", "柯远舟府")) assertFalse("$bad in $terms", bad in terms)
         assertTrue("柯远舟" in terms && "青崖城" in terms)
+    }
+
+    @Test fun rejectsASurnamePlusATitle() {
+        // 掌门 ends in the group suffix 门, but 莫掌门 is a person called by title, like 柯小姐.
+        // A family's residence (韩府) is still a place.
+        val chapters = book(chapters = 6).map { ch ->
+            ch + "莫掌门来了。我看莫掌门。大家等莫掌门回来。" + "他去韩府。韩府很大。我在韩府等。"
+        }
+        val terms = mined(chapters)
+        assertFalse("莫掌门" in terms)
+        assertEquals(TermKind.PLACE, terms["韩府"]?.kind)
+        assertEquals(TermKind.GROUP, terms["玄霄宗"]?.kind)
     }
 
     @Test fun twoCharacterNamesNeedMoreEvidence() {
