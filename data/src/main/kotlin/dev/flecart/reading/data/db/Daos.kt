@@ -1,0 +1,145 @@
+package dev.flecart.reading.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/** Book row joined with its reading position (for the library list). */
+data class BookWithPosition(
+    val id: Long,
+    val title: String,
+    val author: String?,
+    val coverPath: String?,
+    val chapterCount: Int,
+    val currentChapter: Int,
+)
+
+/** (chapterIndex, title) projection, used to list chapters without loading their text. */
+data class ChapterHeader(val index: Int, val title: String)
+
+@Dao
+interface BookDao {
+    @Insert
+    suspend fun insertBook(book: BookEntity): Long
+
+    @Insert
+    suspend fun insertChapters(chapters: List<ChapterEntity>)
+
+    @Query("SELECT * FROM books WHERE id = :id")
+    suspend fun book(id: Long): BookEntity?
+
+    @Query(
+        """SELECT b.id, b.title, b.author, b.coverPath, b.chapterCount,
+                  COALESCE(p.chapterIndex, 0) AS currentChapter
+           FROM books b LEFT JOIN reading_positions p ON p.bookId = b.id
+           ORDER BY COALESCE(p.updatedAtMillis, b.addedAtMillis) DESC, b.id DESC"""
+    )
+    fun booksWithPosition(): Flow<List<BookWithPosition>>
+
+    @Query("DELETE FROM books WHERE id = :id")
+    suspend fun deleteBook(id: Long)
+
+    @Query("SELECT `index`, title FROM chapters WHERE bookId = :bookId ORDER BY `index`")
+    suspend fun chapterHeaders(bookId: Long): List<ChapterHeader>
+
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId AND `index` = :index")
+    suspend fun chapter(bookId: Long, index: Int): ChapterEntity?
+
+    @Query("SELECT * FROM reading_positions WHERE bookId = :bookId")
+    suspend fun position(bookId: Long): ReadingPositionEntity?
+
+    @Upsert
+    suspend fun upsertPosition(position: ReadingPositionEntity)
+
+    @Query("DELETE FROM reading_positions WHERE bookId = :bookId")
+    suspend fun deletePosition(bookId: Long)
+}
+
+@Dao
+interface WordDao {
+    @Query("SELECT * FROM words WHERE word = :word")
+    suspend fun word(word: String): WordEntity?
+
+    @Query("SELECT * FROM words")
+    fun all(): Flow<List<WordEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(word: WordEntity): Long
+
+    @Upsert
+    suspend fun upsert(word: WordEntity)
+
+    @Query("UPDATE words SET status = :status, updatedAtMillis = :now WHERE word = :word")
+    suspend fun setStatus(word: String, status: String, now: Long)
+
+    @Query("UPDATE words SET encounters = encounters + 1, updatedAtMillis = :now WHERE word = :word")
+    suspend fun incrementEncounters(word: String, now: Long)
+
+    @Query(
+        """UPDATE words SET lookups = lookups + 1, updatedAtMillis = :now,
+               firstSeenSentence = COALESCE(firstSeenSentence, :sentence),
+               firstSeenBookId = COALESCE(firstSeenBookId, :bookId)
+           WHERE word = :word"""
+    )
+    suspend fun recordLookup(word: String, sentence: String?, bookId: Long?, now: Long)
+
+    @Query("SELECT COUNT(*) FROM words WHERE status = :status")
+    fun countWithStatus(status: String): Flow<Int>
+}
+
+@Dao
+interface CardDao {
+    @Insert
+    suspend fun insert(card: CardEntity): Long
+
+    @Update
+    suspend fun update(card: CardEntity)
+
+    @Query("SELECT * FROM cards WHERE id = :id")
+    suspend fun card(id: Long): CardEntity?
+
+    @Query("SELECT * FROM cards WHERE word = :word")
+    suspend fun cardsForWord(word: String): List<CardEntity>
+
+    @Query("SELECT type FROM cards WHERE word = :word")
+    suspend fun typesForWord(word: String): List<String>
+
+    @Query("SELECT * FROM cards WHERE suspended = 0 AND dueMillis <= :now ORDER BY dueMillis, id LIMIT :limit")
+    suspend fun due(now: Long, limit: Int): List<CardEntity>
+
+    @Query("SELECT COUNT(*) FROM cards WHERE suspended = 0 AND dueMillis <= :now")
+    fun dueCount(now: Long): Flow<Int>
+
+    /** Words whose every active non-USE_IT card has stability >= [minStability]; least recently reviewed first. */
+    @Query(
+        """SELECT word FROM cards
+           WHERE suspended = 0 AND type != 'USE_IT'
+           GROUP BY word
+           HAVING MIN(stability) >= :minStability
+           ORDER BY MAX(COALESCE(lastReviewMillis, 0)), word
+           LIMIT :limit"""
+    )
+    suspend fun wordsWithMinStability(minStability: Double, limit: Int): List<String>
+
+    @Insert
+    suspend fun insertLog(log: ReviewLogEntity): Long
+
+    @Query("SELECT * FROM review_logs WHERE cardId = :cardId ORDER BY reviewedAtMillis")
+    suspend fun logsForCard(cardId: Long): List<ReviewLogEntity>
+
+    @Query("SELECT reviewedAtMillis FROM review_logs WHERE reviewedAtMillis >= :from AND reviewedAtMillis < :to")
+    suspend fun reviewTimes(from: Long, to: Long): List<Long>
+}
+
+@Dao
+interface TutorDao {
+    @Insert
+    suspend fun insert(session: TutorSessionEntity): Long
+
+    @Query("SELECT * FROM tutor_sessions WHERE id = :id")
+    suspend fun session(id: Long): TutorSessionEntity?
+}

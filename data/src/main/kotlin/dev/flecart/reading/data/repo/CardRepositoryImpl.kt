@@ -1,0 +1,132 @@
+package dev.flecart.reading.data.repo
+
+import androidx.room.withTransaction
+import dev.flecart.reading.data.db.AppDatabase
+import dev.flecart.reading.data.db.CardEntity
+import dev.flecart.reading.data.db.ReviewLogEntity
+import dev.flecart.reading.data.db.WordEntity
+import dev.flecart.reading.model.CardState
+import dev.flecart.reading.model.CardType
+import dev.flecart.reading.model.Rating
+import dev.flecart.reading.model.SrsState
+import dev.flecart.reading.model.WordStatus
+import dev.flecart.reading.srs.Fsrs
+import kotlinx.coroutines.flow.Flow
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/** Scheduling function: (current state, rating, now) -> next state. Production: [Fsrs.review]. */
+typealias Scheduler = (SrsState, Rating, Long) -> SrsState
+
+class CardRepositoryImpl(
+    private val db: AppDatabase,
+    private val scheduler: Scheduler = Fsrs()::review,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
+) : CardRepository {
+
+    private val cards = db.cards()
+    private val words = db.words()
+
+    override suspend fun addCardsForWord(word: String, sentence: String?, bookId: Long?, chapterIndex: Int?) {
+        val now = clock()
+        val wanted = defaultCardTypes(sentence)
+        db.withTransaction {
+            val existing = cards.typesForWord(word).toSet()
+            for (type in wanted) {
+                if (type.name in existing) continue
+                // Every card keeps the source sentence (shown as context after answering).
+                cards.insert(
+                    SrsState(dueMillis = now).toEntity(
+                        word = word, type = type, sentence = sentence,
+                        bookId = bookId, chapterIndex = chapterIndex, createdAt = now,
+                    )
+                )
+            }
+            words.insertIgnore(WordEntity(word = word, status = WordStatus.LEARNING.name, firstSeenBookId = bookId,
+                firstSeenSentence = sentence, updatedAtMillis = now))
+            words.setStatus(word, WordStatus.LEARNING.name, now)
+        }
+    }
+
+    override suspend fun dueCards(nowMillis: Long, limit: Int): List<Card> = cards.due(nowMillis, limit).map { it.toCard() }
+
+    override fun dueCount(nowMillis: Long): Flow<Int> = cards.dueCount(nowMillis)
+
+    override suspend fun review(cardId: Long, rating: Rating, nowMillis: Long, answer: String?, aiFeedback: String?): Card {
+        val current = cards.card(cardId) ?: throw NoSuchElementException("No card $cardId")
+        val before = current.toSrs()
+        val after = scheduler(before, rating, nowMillis)
+        val elapsedDays = before.lastReviewMillis?.let { (nowMillis - it).coerceAtLeast(0L) / DAY_MS.toDouble() } ?: 0.0
+        val updated = current.withSrs(after)
+        db.withTransaction {
+            cards.update(updated)
+            cards.insertLog(
+                ReviewLogEntity(cardId = cardId, rating = rating.value, reviewedAtMillis = nowMillis,
+                    elapsedDays = elapsedDays, scheduledDays = after.scheduledDays, answer = answer, aiFeedback = aiFeedback)
+            )
+            val all = cards.cardsForWord(current.word).filter { !it.suspended }
+            if (all.isNotEmpty() && all.all { it.stability >= KNOWN_STABILITY_DAYS }) {
+                words.insertIgnore(WordEntity(word = current.word, status = WordStatus.KNOWN.name, updatedAtMillis = nowMillis))
+                words.setStatus(current.word, WordStatus.KNOWN.name, nowMillis)
+            }
+        }
+        return updated.toCard()
+    }
+
+    override suspend fun useItCandidates(limit: Int): List<String> =
+        cards.wordsWithMinStability(USE_IT_STABILITY_DAYS, limit)
+
+    override suspend fun reviewsPerDay(days: Int, nowMillis: Long): List<Pair<Long, Int>> {
+        if (days <= 0) return emptyList()
+        val z = zone()
+        val today = Instant.ofEpochMilli(nowMillis).atZone(z).toLocalDate()
+        val dayStarts = (days - 1 downTo 0).map { today.minusDays(it.toLong()).atStartOfDay(z).toInstant().toEpochMilli() }
+        val end = today.plusDays(1).atStartOfDay(z).toInstant().toEpochMilli()
+        val counts = cards.reviewTimes(dayStarts.first(), end)
+            .groupingBy { Instant.ofEpochMilli(it).atZone(z).toLocalDate() }
+            .eachCount()
+        return dayStarts.map { start ->
+            val date: LocalDate = Instant.ofEpochMilli(start).atZone(z).toLocalDate()
+            start to (counts[date] ?: 0)
+        }
+    }
+
+    companion object {
+        const val KNOWN_STABILITY_DAYS = 21.0
+        const val USE_IT_STABILITY_DAYS = 7.0
+        private const val DAY_MS = 86_400_000L
+
+        fun defaultCardTypes(sentence: String?): List<CardType> = buildList {
+            if (!sentence.isNullOrBlank()) { add(CardType.WORD_IN_CONTEXT); add(CardType.CLOZE) }
+            add(CardType.AUDIO)
+            add(CardType.MEANING_TO_WORD)
+        }
+    }
+}
+
+internal fun CardEntity.toSrs() = SrsState(
+    state = runCatching { CardState.valueOf(state) }.getOrDefault(CardState.NEW),
+    stability = stability, difficulty = difficulty, dueMillis = dueMillis, lastReviewMillis = lastReviewMillis,
+    reps = reps, lapses = lapses, scheduledDays = scheduledDays, learningStep = learningStep,
+)
+
+internal fun CardEntity.withSrs(s: SrsState) = copy(
+    state = s.state.name, stability = s.stability, difficulty = s.difficulty, dueMillis = s.dueMillis,
+    lastReviewMillis = s.lastReviewMillis, reps = s.reps, lapses = s.lapses, scheduledDays = s.scheduledDays,
+    learningStep = s.learningStep,
+)
+
+internal fun SrsState.toEntity(word: String, type: CardType, sentence: String?, bookId: Long?, chapterIndex: Int?, createdAt: Long) =
+    CardEntity(
+        word = word, type = type.name, sentence = sentence, bookId = bookId, chapterIndex = chapterIndex,
+        state = state.name, stability = stability, difficulty = difficulty, dueMillis = dueMillis,
+        lastReviewMillis = lastReviewMillis, reps = reps, lapses = lapses, scheduledDays = scheduledDays,
+        learningStep = learningStep, createdAtMillis = createdAt,
+    )
+
+internal fun CardEntity.toCard() = Card(
+    id = id, word = word, type = runCatching { CardType.valueOf(type) }.getOrDefault(CardType.WORD_IN_CONTEXT),
+    sentence = sentence, bookId = bookId, chapterIndex = chapterIndex, srs = toSrs(),
+)
