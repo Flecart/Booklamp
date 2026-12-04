@@ -93,6 +93,8 @@ internal class ReaderModel(
     }
     private val encountered = HashSet<Int>()
     private var loadJob: Job? = null
+    /** Counts [show] calls, so only the newest load clears [loading]. */
+    private var loads = 0
 
     fun start() {
         if (started) return
@@ -121,24 +123,26 @@ internal class ReaderModel(
     /**
      * Keeps [lexicon] in step with the book's terms. Any change after the first clears the chapter cache and
      * re-segments the open chapter in place (same [OpenChapter.visit], same paragraph).
-     * A failure before the first lexicon surfaces through [load]; later failures keep the current one.
+     * A failure before the first lexicon surfaces through [load]; a later failure keeps the current one
+     * and the next change tries again.
      */
     private fun watchTerms() = scope.launch {
-        try {
-            graph.bookLexicon.terms(bookId).distinctUntilChanged().collect {
-                val lex = graph.bookLexicon.lexicon(bookId)
-                lexicon = lex
-                if (!firstLexicon.complete(lex)) {
-                    cache.clear()
-                    val o = open
-                    // A load in flight notices the new lexicon itself (see [show]).
-                    if (o != null && !loading) show(o.chapter.index, currentParagraph, o.visit, save = false)
-                }
+        graph.bookLexicon.terms(bookId).distinctUntilChanged().collect {
+            val lex = try {
+                graph.bookLexicon.lexicon(bookId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                firstLexicon.completeExceptionally(e)
+                return@collect
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            firstLexicon.completeExceptionally(e)
+            lexicon = lex
+            if (!firstLexicon.complete(lex)) {
+                cache.clear()
+                val o = open
+                // A load in flight notices the new lexicon itself (see [show]).
+                if (o != null && loadJob?.isActive != true) show(o.chapter.index, currentParagraph, o.visit, save = false)
+            }
         }
     }
 
@@ -161,6 +165,7 @@ internal class ReaderModel(
     private fun show(index: Int, paragraph: Int, visit: Int, save: Boolean) {
         loadJob?.cancel()
         loading = true
+        val generation = ++loads
         loadJob = scope.launch {
             try {
                 var ch = load(index)
@@ -177,7 +182,8 @@ internal class ReaderModel(
             } catch (e: Exception) {
                 error = "Could not load chapter ${index + 1}: ${e.message ?: e::class.java.simpleName}"
             } finally {
-                loading = false
+                // A cancelled load finishes after its replacement started: leave the flag to the newest one.
+                if (generation == loads) loading = false
             }
         }
     }
