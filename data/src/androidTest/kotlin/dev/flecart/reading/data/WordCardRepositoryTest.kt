@@ -114,7 +114,6 @@ class WordCardRepositoryTest {
         )
     }
 
-    @Ignore("needs Fsrs from wave1/srs")
     @Test fun reviewWithRealFsrs() = runTest {
         val real = CardRepositoryImpl(db, Fsrs(enableFuzz = false)::review, { now }, { zone })
         real.addCardsForWord("书", null, null, null)
