@@ -19,5 +19,6 @@ CREATE INDEX idx_entries_traditional ON entries(traditional);
 ```
 
 - Several rows may share a `simplified` headword (different readings).
+- Most rows come from CC-CEDICT (English definitions). Chengyu missing from CC-CEDICT come from chinese-xinhua (see `DICT_SOURCES.md`): one Chinese definition starting with `成语: `, `traditional` = `simplified`, `hsk_level` NULL.
 - Lexicon = DISTINCT simplified headwords (plus traditional ones, so traditional-script books segment too).
 - Lookups match `simplified = ? OR traditional = ?`, ordered by `freq_rank IS NULL, freq_rank`.
