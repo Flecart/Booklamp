@@ -69,7 +69,7 @@ internal data class UseItView(
     val draft: String = "",
     val busy: Boolean = false,
     val error: String? = null,
-    /** The AI graded the current word; [UseItOutcome.rating] is set. */
+    /** The AI graded the current word; [UseItOutcome.rating] is set, or null with a note if it could not be recorded. */
     val result: UseItOutcome? = null,
     /** The grade could not be saved; retry saves it again. */
     val saveFailed: Boolean = false,
@@ -87,6 +87,8 @@ internal data class UseItView(
 internal const val MAX_USE_IT_TURNS = 6
 internal const val USE_IT_WORDS = 3
 internal const val LEARNER_LEVEL = "4"
+/** Shown when the tutor graded a word but the repository had no production card to apply it to. */
+internal const val NOT_SAVED_NOTE = "not saved (no production card)"
 
 /** Drives one review session (due cards, then optional use-it practice). Survives configuration changes. */
 internal class ReviewViewModel(private val graph: AppGraph, private val clock: () -> Long) : ViewModel() {
@@ -334,8 +336,11 @@ internal class ReviewViewModel(private val graph: AppGraph, private val clock: (
         useIt = useIt.copy(busy = true, error = null, saveFailed = false)
         viewModelScope.launch {
             try {
-                graph.cards.recordUseIt(outcome.word, rating, clock(), outcome.finalSentence.orEmpty(), feedback)
-                useIt = useIt.copy(busy = false)
+                val saved = graph.cards.recordUseIt(outcome.word, rating, clock(), outcome.finalSentence.orEmpty(), feedback)
+                useIt = if (saved != null) useIt.copy(busy = false)
+                // No-op in the repository (no MEANING_TO_WORD card, e.g. an older card set): nothing was
+                // scheduled or logged, so do not report the grade as saved.
+                else useIt.copy(busy = false, result = outcome.copy(rating = null, note = NOT_SAVED_NOTE))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -222,7 +222,7 @@ private fun ResultCard(r: UseItOutcome) {
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp).testTag(UseItTags.RESULT),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Result: ${ratingLabel(r.rating)}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text("Result: ${r.rating?.let(::ratingLabel) ?: (r.note ?: ratingLabel(null))}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         r.finalSentence?.takeIf { it.isNotBlank() }?.let {
             Spacer(Modifier.height(6.dp))
             Text(highlighted(it, r.word), style = CjkSentence.copy(fontSize = 18.sp, lineHeight = 30.sp), textAlign = TextAlign.Center)

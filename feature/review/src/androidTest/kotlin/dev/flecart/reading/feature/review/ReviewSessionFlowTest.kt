@@ -121,6 +121,37 @@ class ReviewSessionFlowTest {
         rule.onNodeWithText("竟然: 好 Good").assertIsDisplayed()
     }
 
+    @Test fun useIt_gradeWithoutProductionCardIsNotReportedAsSaved() {
+        // Mature, but no MEANING_TO_WORD card (older card set): recordUseIt is a no-op returning null.
+        val graph = FakeAppGraph().apply {
+            cardList.value = listOf(
+                card(1, "竟然", CardType.WORD_IN_CONTEXT, SrsState(dueMillis = now + 30 * 86_400_000L, stability = 10.0)),
+            )
+            aiStatus = AiStatus(NetworkHint.OK, vpnActive = true, probe = null)
+            aiReply = { _, _ ->
+                Result.success("很好。\n\n```json\n{\"rating\":\"GOOD\",\"final_sentence\":\"他竟然忘了我的生日。\"}\n```")
+            }
+        }
+        show(graph)
+        openUseIt()
+        waitTag(UseItTags.INPUT)
+        rule.onNodeWithTag(UseItTags.INPUT).performTextInput("他竟然忘了我的生日。")
+        rule.onNodeWithTag(UseItTags.SEND).performClick()
+        waitTag(UseItTags.RESULT)
+        rule.waitUntil(5_000) { graph.useIts.isNotEmpty() }
+        waitText("Result: $NOT_SAVED_NOTE")
+
+        // The repository was asked, but nothing was scheduled.
+        assertEquals(listOf("竟然" to Rating.GOOD), graph.useIts)
+        assertEquals(0, graph.cardList.value.single().srs.reps)
+        rule.onNodeWithText("Result: 好 Good").assertDoesNotExist()
+
+        rule.onNodeWithTag(UseItTags.NEXT).performClick()
+        waitTag(UseItTags.SUMMARY)
+        rule.onNodeWithText("竟然: $NOT_SAVED_NOTE").assertIsDisplayed()
+        rule.onNodeWithText("竟然: 好 Good").assertDoesNotExist()
+    }
+
     @Test fun useIt_showsBannerWhenVpnOff_andSkipAiPracticeGoesBack() {
         var calls = 0
         val graph = FakeAppGraph().apply {
