@@ -29,6 +29,7 @@ object DataModule {
         val db = AppDatabase.build(app)
         val dictionary = DictionaryRepositoryImpl.fromAsset(app)
         val aiSettings = AiSettingsRepositoryImpl(app.getSharedPreferences(AiSettingsRepositoryImpl.PREFS_NAME, Context.MODE_PRIVATE))
+        val ai = AiGatewayImpl.create(app, aiSettings)
         return object : AppGraph {
             override val library: LibraryRepository = LibraryRepositoryImpl(db, app.filesDir)
             override val dictionary: DictionaryRepository = dictionary
@@ -36,7 +37,7 @@ object DataModule {
                 WordRepositoryImpl(db, System::currentTimeMillis) { maxLevel -> dictionary.headwordsUpToHsk(maxLevel) }
             override val cards: CardRepository = CardRepositoryImpl(db)
             override val aiSettings: AiSettingsRepository = aiSettings
-            override val ai: AiGateway = AiGatewayImpl.create(app, aiSettings)
+            override val ai: AiGateway = ai
             override val tutor: TutorRepository =
                 TutorRepositoryImpl(db, app.getSharedPreferences(TutorRepositoryImpl.PREFS_NAME, Context.MODE_PRIVATE))
             override val backup: BackupRepository = BackupRepositoryImpl(
@@ -46,7 +47,7 @@ object DataModule {
                 prefsNames = BackupRepositoryImpl.DEFAULT_PREFS,
                 closeDatabase = { db.close() },
             )
-            override val bookLexicon: BookLexiconRepository = BookLexiconRepositoryImpl(dictionary)
+            override val bookLexicon: BookLexiconRepository = BookLexiconRepositoryImpl(db, dictionary, ai)
             override val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
         }
     }

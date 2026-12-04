@@ -2,7 +2,9 @@ package dev.flecart.reading.data
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.flecart.reading.data.db.AppDatabase
 import dev.flecart.reading.data.db.BookEntity
 import dev.flecart.reading.data.db.ChapterEntity
@@ -21,6 +23,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayInputStream
@@ -40,7 +43,10 @@ class BackupRepositoryTest {
     private lateinit var db: AppDatabase
     private var now = 1_700_000_000_000L
 
-    private fun open(): AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+    @get:Rule val migrations = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), AppDatabase::class.java)
+
+    private fun open(): AppDatabase =
+        Room.databaseBuilder(context, AppDatabase::class.java, name).addMigrations(*AppDatabase.MIGRATIONS).build()
     private fun prefs(n: String) = context.getSharedPreferences(n, Context.MODE_PRIVATE)
     private fun backup(target: AppDatabase) =
         BackupRepositoryImpl(target, dbFile, ::prefs, listOf(prefsA, prefsB), closeDatabase = { target.close() }, clock = { now })
@@ -115,6 +121,37 @@ class BackupRepositoryTest {
         assertTrue(prefs(prefsB).getBoolean("placement_done", false))
         assertEquals("SECRET", prefs(prefsSecret).getString("api_key_enc", null))   // untouched
         assertTrue(dbFile.parentFile!!.listFiles()!!.none { it.name.startsWith("backup-import-") })
+    }
+
+    /** A backup zip whose database is a schema v1 file (as made by the first release), with one book and one known word. */
+    private fun v1Backup(tamperIdentity: Boolean = false): ByteArray {
+        val v1Name = "backup-v1-${System.nanoTime()}.db"
+        migrations.createDatabase(v1Name, 1).apply {
+            execSQL("INSERT INTO books (id, title, author, language, description, coverPath, chapterCount, addedAtMillis) VALUES (7, '旧书', NULL, 'zh', NULL, NULL, 1, 1)")
+            execSQL("INSERT INTO chapters (bookId, `index`, title, text) VALUES (7, 0, '一', '第一段')")
+            execSQL("INSERT INTO words (word, status, encounters, lookups, updatedAtMillis) VALUES ('知道', 'KNOWN', 3, 1, 1)")
+            if (tamperIdentity) execSQL("UPDATE room_master_table SET identity_hash = 'tampered'")
+            close()
+        }
+        val file = context.getDatabasePath(v1Name)
+        val manifest = """{"format":"shudeng-backup","version":1,"createdAt":0,"dbVersion":1}""".toByteArray()
+        return zipOf("manifest.json" to manifest, "db/reading.db" to file.readBytes()).also { context.deleteDatabase(v1Name) }
+    }
+
+    @Test fun backupFromSchemaV1IsMigratedOnNextOpen() = runBlocking {
+        backup(db).import(ByteArrayInputStream(v1Backup()))
+        db = open()
+        val library = LibraryRepositoryImpl(db, context.cacheDir, clock = { now })
+        assertEquals(listOf("旧书"), library.books().first().map { it.title })
+        assertEquals(listOf("第一段"), library.chapter(7, 0).paragraphs)
+        assertEquals(WordStatus.KNOWN, WordRepositoryImpl(db) { now }.status("知道"))
+        // The v2 tables exist after the migration.
+        assertEquals(emptyList<Any>(), db.bookTerms().termsOnce(7))
+        assertFalse(db.bookTerms().isMined(7))
+    }
+
+    @Test fun backupFromSchemaV1WithUnknownIdentityIsRejected() {
+        assertRejected(v1Backup(tamperIdentity = true), "schema")
     }
 
     private fun zipOf(vararg entries: Pair<String, ByteArray>): ByteArray {

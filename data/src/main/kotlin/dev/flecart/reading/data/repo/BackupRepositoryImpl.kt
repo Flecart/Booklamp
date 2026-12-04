@@ -131,15 +131,16 @@ class BackupRepositoryImpl internal constructor(
         val header = ByteArray(SQLITE_HEADER.size)
         val read = staged.db.inputStream().use { it.read(header) }
         require(read == header.size && header.contentEquals(SQLITE_HEADER)) { "Backup database is not an SQLite file" }
-        val hash = try {
+        val (hash, schemaVersion) = try {
             SQLiteDatabase.openDatabase(staged.db.path, null, SQLiteDatabase.OPEN_READONLY).use { sdb ->
-                sdb.rawQuery(IDENTITY_SQL, null).use { if (it.moveToFirst()) it.getString(0) else null }
+                sdb.rawQuery(IDENTITY_SQL, null).use { if (it.moveToFirst()) it.getString(0) else null } to sdb.version
             }
         } catch (e: android.database.SQLException) {
             throw IllegalArgumentException("Backup database cannot be read (${e.message})", e)
         }
         require(hash != null) { "Backup database was not made by this app (no Room identity)" }
-        require(expectedHash == null || hash == expectedHash) {
+        // An older schema is fine: Room migrates it when the app reopens the database.
+        require(expectedHash == null || hash == expectedHash || AppDatabase.PAST_IDENTITY_HASHES[schemaVersion] == hash) {
             "Backup database schema does not match this app version (identity $hash, expected $expectedHash)"
         }
         // The read-only open must not have left side files that would get mixed up with the real ones.

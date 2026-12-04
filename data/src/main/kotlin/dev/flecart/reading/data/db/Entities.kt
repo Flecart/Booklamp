@@ -100,3 +100,42 @@ data class TutorSessionEntity(
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
 )
+
+/* Schema v2 (Wave 4): per-book lexicon. Rows go with their book (ON DELETE CASCADE). */
+
+/** A book-specific term ([dev.flecart.reading.model.BookTerm]); one row per (book, text). */
+@Entity(
+    tableName = "book_terms",
+    primaryKeys = ["bookId", "text"],
+    foreignKeys = [ForeignKey(entity = BookEntity::class, parentColumns = ["id"], childColumns = ["bookId"], onDelete = ForeignKey.CASCADE)],
+)
+data class BookTermEntity(
+    val bookId: Long,
+    val text: String,
+    val kind: String,              // TermKind.name
+    val source: String,            // TermSource.name
+    val pinyin: String?,
+    val gloss: String?,
+)
+
+/** Present once the whole book has been mined for names (NameMiner). */
+@Entity(
+    tableName = "mined_books",
+    foreignKeys = [ForeignKey(entity = BookEntity::class, parentColumns = ["id"], childColumns = ["bookId"], onDelete = ForeignKey.CASCADE)],
+)
+data class MinedBookEntity(
+    @PrimaryKey val bookId: Long,
+    val minedAtMillis: Long,
+)
+
+/** Present once the AI term pass over a chapter has succeeded. */
+@Entity(
+    tableName = "ai_term_passes",
+    primaryKeys = ["bookId", "chapterIndex"],
+    foreignKeys = [ForeignKey(entity = BookEntity::class, parentColumns = ["id"], childColumns = ["bookId"], onDelete = ForeignKey.CASCADE)],
+)
+data class AiTermPassEntity(
+    val bookId: Long,
+    val chapterIndex: Int,
+    val doneAtMillis: Long,
+)
