@@ -2,7 +2,17 @@ package dev.flecart.reading.feature.settings
 
 import dev.flecart.reading.ui.ReaderPrefs
 import android.content.Context
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import dev.flecart.reading.data.repo.BackupRepository
+import kotlinx.coroutines.CompletableDeferred
+import java.io.InputStream
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performSemanticsAction
@@ -50,16 +60,38 @@ class SettingsScreenTest {
     private var restarts = 0
 
     private fun setScreen(graph: AppGraph = fake, streams: BackupStreams? = null) {
-        rule.setContent {
-            ShudengTheme(dark = false) {
-                CompositionLocalProvider(
-                    LocalAppGraph provides graph,
-                    LocalVpnSettingsOpener provides { _: Context -> vpnOpened++ },
-                    LocalBackupStreams provides streams,
-                    LocalAppRestarter provides { _: Context -> restarts++ },
-                ) { SettingsScreen(onRedoPlacement = { redoCalls++ }) }
-            }
+        rule.setContent { Screen(graph, streams) }
+    }
+
+    @Composable
+    private fun Screen(graph: AppGraph, streams: BackupStreams?) {
+        ShudengTheme(dark = false) {
+            CompositionLocalProvider(
+                LocalAppGraph provides graph,
+                LocalVpnSettingsOpener provides { _: Context -> vpnOpened++ },
+                LocalBackupStreams provides streams,
+                LocalAppRestarter provides { _: Context -> restarts++ },
+            ) { SettingsScreen(onRedoPlacement = { redoCalls++ }) }
         }
+    }
+
+    /** A graph whose backup import blocks until [gate] completes, to act while "Restoring backup…" is showing. */
+    private class GatedBackup(val gate: CompletableDeferred<Unit> = CompletableDeferred()) : BackupRepository {
+        @Volatile var imported = 0
+        override suspend fun export(out: java.io.OutputStream) = Unit
+        override suspend fun import(input: InputStream) { gate.await(); input.readBytes(); imported++ }
+    }
+
+    private fun gatedGraph(backup: GatedBackup): AppGraph = object : AppGraph by fake {
+        override val backup: BackupRepository = backup
+    }
+
+    private val validStreams = BackupStreams(openExport = { error("unused") }, openImport = { ByteArrayInputStream("fake-backup".toByteArray()) })
+
+    private fun startRestore() {
+        rule.onNodeWithTag(Tags.RESTORE).performScrollTo().performClick()
+        rule.onNodeWithTag(Tags.RESTORE_CONFIRM).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists(Tags.BACKUP_PROGRESS) }
     }
 
     /** FakeAppGraph.ai is an anonymous object; read its recorded probe config reflectively. */
@@ -193,18 +225,48 @@ class SettingsScreenTest {
         rule.waitUntil(5_000) { rule.onAllNodesWithTagExists(Tags.BACKUP_ERROR) }
         rule.onNodeWithTag(Tags.BACKUP_ERROR).assertTextContains(BackupText.NOT_A_BACKUP, substring = true)
         assertEquals(0, fake.imported)
-        rule.onNodeWithTag(Tags.RESTART_DIALOG).assertDoesNotExist()
+        rule.runOnIdle { assertEquals(0, restarts) }
+        rule.onNodeWithTag(Tags.RESTORE).assertIsEnabled()
     }
 
-    @Test fun restoreValidBackupAsksToRestart() {
-        setScreen(streams = BackupStreams(openExport = { error("unused") }, openImport = { ByteArrayInputStream("fake-backup".toByteArray()) }))
+    @Test fun restoreValidBackupRestartsAutomatically() {
+        setScreen(streams = validStreams)
         rule.onNodeWithTag(Tags.RESTORE).performScrollTo().performClick()
         rule.onNodeWithTag(Tags.RESTORE_CONFIRM).performClick()
         rule.waitUntil(5_000) { fake.imported == 1 }
-        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists(Tags.RESTART) }
-        rule.onNodeWithText(BackupText.RESTART_TITLE).assertIsDisplayed()
-        rule.onNodeWithTag(Tags.RESTART).performClick()
-        rule.runOnIdle { assertEquals(1, restarts) }
+        rule.waitUntil(5_000) { restarts == 1 }
+    }
+
+    /** Leaving Settings (back) mid-restore must not lose the restart: the DB is already closed by then. */
+    @Test fun leavingSettingsMidRestoreStillRestarts() {
+        val backup = GatedBackup()
+        val graph = gatedGraph(backup)
+        var shown by mutableStateOf(true)
+        rule.setContent { if (shown) Screen(graph, validStreams) }
+        startRestore()
+        shown = false
+        rule.waitForIdle()
+        rule.onNodeWithTag(Tags.BACKUP_PROGRESS).assertDoesNotExist()
+        backup.gate.complete(Unit)
+        rule.waitUntil(5_000) { restarts == 1 }
+        assertEquals(1, backup.imported)
+    }
+
+    /** Activity recreation (rotation, dark mode, fold) mid-restore keeps the progress and still restarts. */
+    @Test fun recreationMidRestoreKeepsProgressAndRestarts() {
+        val backup = GatedBackup()
+        val graph = gatedGraph(backup)
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent { Screen(graph, validStreams) }
+        startRestore()
+        restoration.emulateSavedInstanceStateRestore()
+        rule.onNodeWithTag(Tags.BACKUP_PROGRESS).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText(BackupText.RESTORING).assertIsDisplayed()
+        rule.onNodeWithTag(Tags.RESTORE).assertIsNotEnabled()
+        rule.onNodeWithTag(Tags.EXPORT).assertIsNotEnabled()
+        assertEquals(0, restarts)
+        backup.gate.complete(Unit)
+        rule.waitUntil(5_000) { restarts == 1 }
     }
 
     @Test fun restoreCancelDoesNothing() {

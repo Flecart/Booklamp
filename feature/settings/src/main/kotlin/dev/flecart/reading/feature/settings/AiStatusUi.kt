@@ -81,8 +81,6 @@ internal object Tags {
     const val BACKUP_PROGRESS = "settings_backup_progress"
     const val BACKUP_ERROR = "settings_backup_error"
     const val RESTORE_CONFIRM = "settings_restore_confirm"
-    const val RESTART_DIALOG = "settings_restart_dialog"
-    const val RESTART = "settings_restart"
     const val REDO_PLACEMENT = "settings_redo_placement"
     const val VPN_BUTTON = "settings_vpn_button"
     const val FONT_SLIDER = "settings_font_slider"
