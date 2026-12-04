@@ -51,8 +51,8 @@ interface WordRepository {
     suspend fun recordLookup(word: String, sentence: String?, bookId: Long?)
     suspend fun recordEncounters(words: Collection<String>)
     fun knownCount(): Flow<Int>
-    /** Wave 3: placement. Marks every headword with hsk_level <= [maxLevel] KNOWN unless it already has a status
-     *  (never demotes LEARNING/IGNORED). Returns how many words changed. */
+    /** Wave 3: placement. Marks every headword with hsk_level <= [maxLevel] KNOWN where it is currently NEW/absent
+     *  (never touches LEARNING/KNOWN/IGNORED). Returns how many words changed. */
     suspend fun markHskLevelsKnown(maxLevel: Int): Int
     /** Wave 3: "I know the rest": marks the given words KNOWN only where they are currently NEW/absent. Returns count changed. */
     suspend fun markNewAsKnown(words: Collection<String>): Int

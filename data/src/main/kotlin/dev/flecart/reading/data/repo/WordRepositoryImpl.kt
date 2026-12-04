@@ -62,11 +62,14 @@ class WordRepositoryImpl internal constructor(
         val headwords = hskHeadwords(maxLevel).filter { it.isNotEmpty() }.distinct()
         if (headwords.isEmpty()) return 0
         val now = clock()
-        // Insert-only: any existing row (NEW, LEARNING, KNOWN, IGNORED) is left untouched.
+        // Absent -> KNOWN (insert) and NEW -> KNOWN (a NEW row from recordEncounters means "not yet judged",
+        // same as absent). LEARNING/KNOWN/IGNORED rows are left untouched.
         return db.withTransaction {
             headwords.chunked(BATCH).sumOf { chunk ->
-                dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = now) })
+                val inserted = dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = now) })
                     .count { it != -1L }
+                // Freshly inserted rows are already KNOWN, so they are not counted twice here.
+                inserted + dao.setStatusWhere(chunk, WordStatus.NEW.name, WordStatus.KNOWN.name, now)
             }
         }
     }

@@ -106,18 +106,18 @@ class Wave3RepositoryTest {
 
     // --- WordRepository ---
 
-    @Test fun markHskLevelsKnownNeverOverwritesAndIsIdempotent() = runTest {
+    @Test fun markHskLevelsKnownPromotesNewOnlyAndIsIdempotent() = runTest {
         words.setStatus("你", WordStatus.LEARNING)
         words.setStatus("好", WordStatus.IGNORED)
-        words.recordEncounters(listOf("人"))           // NEW row exists: left alone ("unless it already has a status")
+        words.recordEncounters(listOf("人"))           // NEW row exists: promoted like an absent word
         val changed = words.markHskLevelsKnown(1)
-        // HSK-1 simplified headwords: 还 我们 书 你 好 人 大 -> 你/好/人 already have rows.
-        assertEquals(4, changed)
+        // HSK-1 simplified headwords: 还 我们 书 你 好 人 大 -> 你 (LEARNING) / 好 (IGNORED) untouched, 人 NEW -> KNOWN.
+        assertEquals(5, changed)
         val s = words.statuses().first()
         assertEquals(WordStatus.LEARNING, s["你"])
         assertEquals(WordStatus.IGNORED, s["好"])
-        assertEquals(WordStatus.NEW, s["人"])
-        for (w in listOf("还", "我们", "书", "大")) assertEquals(WordStatus.KNOWN, s[w])
+        assertEquals(1, words.info("人")!!.encounters)   // existing row kept, only status changed
+        for (w in listOf("人", "还", "我们", "书", "大")) assertEquals(WordStatus.KNOWN, s[w])
         assertFalse("traditional forms are not added", s.containsKey("我們"))
         assertFalse("higher levels untouched", s.containsKey("经济"))
         assertEquals(0, words.markHskLevelsKnown(1))
