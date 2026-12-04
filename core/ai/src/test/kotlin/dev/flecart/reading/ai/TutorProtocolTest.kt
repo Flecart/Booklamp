@@ -1,0 +1,83 @@
+package dev.flecart.reading.ai
+
+import dev.flecart.reading.model.Rating
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TutorProtocolTest {
+    private val fence = "```"
+
+    @Test fun plainReplyUnchanged() {
+        val p = TutorProtocol.parse("对。他为什么要离开？\n")
+        assertEquals("对。他为什么要离开？", p.visibleText)
+        assertTrue(p.skillUpdates.isEmpty())
+        assertNull(p.useIt)
+    }
+
+    @Test fun extractsSkillUpdates() {
+        val reply = """
+            没错，你用了"过"。下一个问题：林动为什么生气？
+
+            ${fence}json
+            {"skill_updates":[{"id":"aspect","level":3,"evidence":"用了过"},{"id":"ba_bei","level":"2","evidence":"把字句"}]}
+            $fence
+        """.trimIndent()
+        val p = TutorProtocol.parse(reply)
+        assertEquals("没错，你用了\"过\"。下一个问题：林动为什么生气？", p.visibleText)
+        assertEquals(
+            listOf(TutorProtocol.SkillUpdate("aspect", 3, "用了过"), TutorProtocol.SkillUpdate("ba_bei", 2, "把字句")),
+            p.skillUpdates,
+        )
+    }
+
+    @Test fun extractsRatingWithoutLanguageTag() {
+        val reply = "好，这个句子很自然。\n$fence\n{\"rating\":\"hard\",\"final_sentence\":\"我恐怕今天不能去了。\"}\n$fence  \n"
+        val p = TutorProtocol.parse(reply)
+        assertEquals("好，这个句子很自然。", p.visibleText)
+        assertEquals(TutorProtocol.UseItResult(Rating.HARD, "我恐怕今天不能去了。"), p.useIt)
+    }
+
+    @Test fun multipleTrailingBlocks() {
+        val reply = "结束。\n${fence}json\n{\"skill_updates\":[{\"id\":\"vocab\",\"level\":9,\"evidence\":\"e\"}]}\n$fence\n" +
+            "${fence}json\n{\"rating\":\"EASY\",\"final_sentence\":\"s\"}\n$fence"
+        val p = TutorProtocol.parse(reply)
+        assertEquals("结束。", p.visibleText)
+        assertEquals(listOf(TutorProtocol.SkillUpdate("vocab", 5, "e")), p.skillUpdates)
+        assertEquals(Rating.EASY, p.useIt!!.rating)
+    }
+
+    @Test fun midMessageJsonIsIgnored() {
+        val reply = "例子：\n${fence}json\n{\"rating\":\"GOOD\",\"final_sentence\":\"x\"}\n$fence\n你觉得呢？"
+        val p = TutorProtocol.parse(reply)
+        assertEquals(reply, p.visibleText)
+        assertNull(p.useIt)
+    }
+
+    @Test fun malformedOrUnknownBlocksStayVisible() {
+        val bad = "看这里\n${fence}json\n{not json}\n$fence"
+        assertEquals(bad, TutorProtocol.parse(bad).visibleText)
+        val other = "代码\n${fence}json\n{\"foo\":1}\n$fence"
+        assertEquals(other, TutorProtocol.parse(other).visibleText)
+        val badRating = "x\n${fence}json\n{\"rating\":\"PERFECT\"}\n$fence"
+        assertNull(TutorProtocol.parse(badRating).useIt)
+        val text = "x\n${fence}text\n{\"rating\":\"GOOD\"}\n$fence"
+        assertEquals(text, TutorProtocol.parse(text).visibleText)
+    }
+
+    @Test fun systemPromptHelpersRenderAllTemplates() {
+        val chapter = TutorProtocol.chapterTalkSystem("4", "第一章 少年", "林动站在山上。", "恐怕 (kǒngpà)", "{\"skills\":[]}")
+        assertTrue(chapter.contains("HSK 4"))
+        assertTrue(chapter.contains("第一章 少年"))
+        assertTrue(chapter.contains("林动站在山上。"))
+        assertTrue(chapter.contains("skill_updates"))
+        val useIt = TutorProtocol.useItSystem("4", "恐怕", "kǒngpà", "I'm afraid that")
+        assertTrue(useIt.contains("恐怕 (kǒngpà): I'm afraid that"))
+        val explain = TutorProtocol.explainSentenceSystem("他忽然笑了。", "")
+        assertTrue(explain.contains("他忽然笑了。"))
+        for (p in listOf(chapter, useIt, explain)) {
+            assertTrue(!p.contains("{{") && !p.contains("<!--"))
+        }
+    }
+}
