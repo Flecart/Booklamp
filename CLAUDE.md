@@ -1,16 +1,14 @@
 # 书灯 Shudeng (reading-app) — Chinese EPUB reader for language learning (Android)
 
-Learner: HSK 4. Read novels as EPUB, tap words for lookups, mine cards scheduled with FSRS, AI tutor via an AxonHub (Claude) proxy reached over VPN.
-Full plan: `~/.claude/plans/starry-sniffing-patterson-of-06a2a8c9-de0d-40cc-903e-69175010bcef.md`.
+Learner: HSK 4. Read novels as EPUB, tap words for lookups, mine cards scheduled with FSRS, AI tutor via an AxonHub (Claude) proxy reached over VPN. The app never fetches websites: users bring their own DRM-free EPUB.
 
 ## Layout
 - `core/model`: shared data classes and interfaces. Pure JVM.
 - `core/epub`, `core/text`, `core/srs`, `core/ai`: pure JVM. No Android imports.
 - `data`: Room, repositories, dictionary asset, settings. `repo/Repositories.kt` is the API the features use.
-- `feature/{reader,review,stats,settings}`: Compose UI.
+- `feature/{reader,review,stats,settings,tutor}`: Compose UI.
 - `ui`: shared Compose pieces: `ShudengTheme` and `Brand` palette, `LocalAppGraph`, `rememberSpeech()` (text-to-speech), and `ui.testing.FakeAppGraph`.
 - `app`: wiring and navigation only. It provides `LocalAppGraph` and handles "open .epub" intents.
-- `tools/jjwxc2epub`: desktop scraper that builds an EPUB. The app never fetches websites.
 - `tools/build_dict.py`: builds `data/src/main/assets/cedict.db` from CC-CEDICT.
 
 ## Hard rules (machine has 15 GB RAM, many agents share it)
