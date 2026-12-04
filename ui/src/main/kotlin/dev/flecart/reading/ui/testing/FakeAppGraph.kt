@@ -30,6 +30,8 @@ class FakeAppGraph : AppGraph {
     val aiConfig = MutableStateFlow<AiConfig?>(null)
     var aiStatus = AiStatus(NetworkHint.NOT_CONFIGURED, vpnActive = false, probe = null)
     var aiReply: (String, List<ChatMessage>) -> Result<String> = { _, _ -> Result.success("好的。") }
+    /** How many partial updates a streaming [ai] call reports before returning (the last one is the full text). */
+    var aiStreamChunks: Int = 3
     var skill = SkillMap(emptyList())
     private var nextId = 1L
 
@@ -146,7 +148,16 @@ class FakeAppGraph : AppGraph {
     override val ai = object : AiGateway {
         @Suppress("unused") val lastProbedConfig: AiConfig? get() = this@FakeAppGraph.lastProbedConfig
         override suspend fun status(config: AiConfig?) = aiStatus.also { this@FakeAppGraph.lastProbedConfig = config }
-        override suspend fun complete(system: String, messages: List<ChatMessage>) = aiReply(system, messages)
+        /** Replays [aiReply]'s text to [onText] in [aiStreamChunks] growing prefixes, like a real stream. */
+        override suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)?): Result<String> {
+            val result = aiReply(system, messages)
+            val text = result.getOrNull()
+            if (onText != null && text != null) {
+                val n = aiStreamChunks.coerceIn(1, maxOf(1, text.length))
+                for (i in 1..n) onText(text.take(text.length * i / n))
+            }
+            return result
+        }
     }
 
     override val tutor = object : TutorRepository {

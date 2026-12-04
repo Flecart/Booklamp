@@ -205,7 +205,9 @@ internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, onDism
                     ExplainState.Unavailable(status)
                 } else {
                     val system = TutorProtocol.explainSentenceSystem(selection.sentence, selection.paragraph)
-                    graph.ai.complete(system, listOf(ChatMessage(ChatRole.USER, "请解释这句话"))).fold(
+                    graph.ai.complete(system, listOf(ChatMessage(ChatRole.USER, "请解释这句话"))) {
+                        state = ExplainState.Reply(TutorProtocol.streamingText(it))
+                    }.fold(
                         onSuccess = { ExplainState.Reply(TutorProtocol.parse(it).visibleText) },
                         onFailure = { ExplainState.Failed(it.message ?: it::class.java.simpleName) },
                     )

@@ -64,6 +64,50 @@ class ClaudeClientTest {
         assertEquals("再问", msgs[2].jsonObject["content"]!!.jsonPrimitive.content)
     }
 
+    private fun sse(vararg events: String) = MockResponse().setResponseCode(200)
+        .setHeader("content-type", "text/event-stream")
+        .setBody(events.joinToString("") { "event:x\ndata:$it\n\n" })
+
+    private fun delta(text: String) = """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"$text"}}"""
+
+    @Test fun streamingReportsTextSoFarAndReturnsFullText() = runBlocking {
+        server.enqueue(sse(
+            """{"type":"message_start","message":{"id":"m","content":[]}}""",
+            """{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}""",
+            delta("你好"),
+            """{"type":"ping"}""",
+            delta("，世界"),
+            """{"type":"message_stop"}""",
+        ))
+        val seen = mutableListOf<String>()
+        val result = client().complete("SYS", listOf(ChatMessage(ChatRole.USER, "问")), onText = { seen += it })
+        assertEquals("你好，世界", result.getOrThrow())
+        assertEquals(listOf("你好", "你好，世界"), seen)
+        val json = Json.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals("true", json["stream"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun nonStreamingRequestHasNoStreamField() = runBlocking {
+        server.enqueue(ok("""{"content":[{"type":"text","text":"ok"}]}"""))
+        client().complete("SYS", listOf(ChatMessage(ChatRole.USER, "问")))
+        val json = Json.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertTrue("stream" !in json)
+    }
+
+    @Test fun streamingErrorEventFails() = runBlocking {
+        server.enqueue(sse(delta("半"), """{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"""))
+        val e = client().complete("S", listOf(ChatMessage(ChatRole.USER, "q")), onText = {}).exceptionOrNull()
+        assertTrue(e is AiException && e.message!!.contains("Overloaded"))
+    }
+
+    @Test fun streamingHttpErrorUsesNormalErrorPath() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"bad key"}}"""))
+        var called = false
+        val e = client().complete("S", listOf(ChatMessage(ChatRole.USER, "q")), onText = { called = true }).exceptionOrNull()
+        assertTrue(e is AiException && (e as AiException).httpCode == 401)
+        assertTrue(!called)
+    }
+
     @Test fun baseUrlWithoutTrailingSlashAndMaxTokensOverride() = runBlocking {
         server.enqueue(ok("""{"content":[]}"""))
         val c = ClaudeClient(AiConfig(baseUrl = server.url("/anthropic").toString(), apiKey = "k"))

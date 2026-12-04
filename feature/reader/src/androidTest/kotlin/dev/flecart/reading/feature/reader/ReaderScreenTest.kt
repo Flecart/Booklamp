@@ -1,5 +1,7 @@
 package dev.flecart.reading.feature.reader
 
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
@@ -168,6 +170,23 @@ class ReaderScreenTest {
         rule.onNodeWithText("turn on your VPN", substring = true).assertExists()
         assertTrue(rule.onAllNodesWithTag(ReaderTags.EXPLAIN_REPLY).fetchSemanticsNodes().isEmpty())
         assertFalse(called)
+    }
+
+    @Test fun longExplanationScrollsToTheEnd() {
+        fake.aiStatus = AiStatus(NetworkHint.OK, vpnActive = true, probe = ProbeResult.Ok)
+        val long = (1..60).joinToString("\n") { "第${it}行：这是一段很长的解释，用来测试滚动。" } + "\n最后一行END"
+        fake.aiReply = { _, _ -> Result.success(long) }
+        open(seed())
+        rule.touchWord(1, "竟然", long = true)
+        waitForTag(ReaderTags.EXPLAIN)
+        rule.onNodeWithTag(ReaderTags.EXPLAIN).performClick()
+        waitForTag(ReaderTags.EXPLAIN_REPLY)
+        rule.waitForIdle()
+        repeat(12) {
+            rule.onNodeWithTag(ReaderTags.SENTENCE_SHEET).performTouchInput { swipeUp() }
+            rule.waitForIdle()
+        }
+        rule.onNodeWithText("最后一行END", substring = true).assertIsDisplayed()
     }
 
     @Test fun explainSentenceShowsReplyWhenOk() {

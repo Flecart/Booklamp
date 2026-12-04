@@ -146,7 +146,7 @@ private fun AiUnavailable(u: UseItView, onRetry: () -> Unit, onSkipAi: () -> Uni
 private fun Conversation(vm: ReviewViewModel, u: UseItView) {
     val w = u.current ?: return
     val list = rememberLazyListState()
-    val extra = listOf(u.error, u.result, u.turnLimitReached, u.busy)
+    val extra = listOf(u.error, u.result, u.turnLimitReached, u.busy, vm.useItStreamed.length)
     LaunchedEffect(u.transcript.size, extra) {
         val last = list.layoutInfo.totalItemsCount - 1
         if (last >= 0) list.animateScrollToItem(last)
@@ -169,7 +169,9 @@ private fun Conversation(vm: ReviewViewModel, u: UseItView) {
                 }
             }
             itemsIndexed(u.transcript) { i, m -> Bubble(m, Modifier.testTag(UseItTags.message(i))) }
-            if (u.busy && u.result == null) {
+            if (u.busy && u.result == null && vm.useItStreamed.isNotEmpty()) {
+                item { Bubble(ChatMessage(ChatRole.ASSISTANT, vm.useItStreamed), Modifier) }
+            } else if (u.busy && u.result == null) {
                 item { Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) } }
             }
             u.result?.let { r -> item { ResultCard(r) } }

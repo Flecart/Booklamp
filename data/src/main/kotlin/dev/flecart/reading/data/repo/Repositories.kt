@@ -93,7 +93,9 @@ interface AiGateway {
     /** VPN check (ConnectivityManager TRANSPORT_VPN) + ClaudeClient.probe(); maps to a NetworkHint for the UI banner.
      *  Wave 3: pass [config] to probe unsaved settings (Settings "Test connection"); null = saved config. */
     suspend fun status(config: AiConfig? = null): AiStatus
-    suspend fun complete(system: String, messages: List<ChatMessage>): Result<String>
+    /** [onText], if given, streams the reply: called on a background thread with the full text so far.
+     *  The Result is the same final text either way. */
+    suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)? = null): Result<String>
 }
 
 interface TutorRepository {

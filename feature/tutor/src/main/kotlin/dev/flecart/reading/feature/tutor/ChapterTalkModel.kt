@@ -27,6 +27,8 @@ internal data class ChapterTalkUi(
     val status: AiStatus? = null,
     val bubbles: List<Bubble> = emptyList(),
     val typing: Boolean = false,
+    /** The tutor's reply so far while [typing] (streamed), protocol blocks hidden. */
+    val streamed: String = "",
     val error: String? = null,
     val skills: SkillMap = SkillMap(emptyList()),
     /** e.g. "Skill up: 把 / 被 → 2"; cleared when the learner sends the next message. */
@@ -122,12 +124,12 @@ internal class ChapterTalkViewModel(
 
     private fun request() {
         val sys = system ?: return
-        _ui.update { it.copy(typing = true, error = null) }
+        _ui.update { it.copy(typing = true, streamed = "", error = null) }
         modelCalled = true
         val window = ChapterTalkLogic.window(transcript)
         viewModelScope.launch {
             val result = try {
-                graph.ai.complete(sys, window)
+                graph.ai.complete(sys, window) { partial -> _ui.update { it.copy(streamed = TutorProtocol.streamingText(partial)) } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -136,7 +138,7 @@ internal class ChapterTalkViewModel(
             result.fold(
                 onSuccess = { reply -> onReply(reply) },
                 onFailure = { e ->
-                    _ui.update { it.copy(typing = false, error = e.message?.takeIf { m -> m.isNotBlank() } ?: "The tutor didn't answer") }
+                    _ui.update { it.copy(typing = false, streamed = "", error = e.message?.takeIf { m -> m.isNotBlank() } ?: "The tutor didn't answer") }
                 },
             )
         }
@@ -150,6 +152,7 @@ internal class ChapterTalkViewModel(
         _ui.update {
             it.copy(
                 typing = false,
+                streamed = "",
                 bubbles = it.bubbles + Bubble(ChatRole.ASSISTANT, visible),
                 skills = newMap,
                 skillChange = if (changes.isEmpty()) it.skillChange else changes.joinToString(" · ") { c -> c.text },

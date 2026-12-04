@@ -92,7 +92,7 @@ class SettingsTutorGatewayTest {
     private class FakeBackend(val probe: ProbeResult) : AiBackend {
         var lastSystem: String? = null
         override suspend fun probe() = probe
-        override suspend fun complete(system: String, messages: List<ChatMessage>): Result<String> {
+        override suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)?): Result<String> {
             lastSystem = system; return Result.success("回答")
         }
     }

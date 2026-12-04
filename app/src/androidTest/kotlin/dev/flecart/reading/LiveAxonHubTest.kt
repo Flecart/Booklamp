@@ -76,6 +76,26 @@ class LiveAxonHubTest {
         assertEquals(status.toString(), dev.flecart.reading.data.repo.NetworkHint.OK, status.hint)
     }
 
+    /** Streaming over the phone's path: several growing partials arrive before the final text, which matches the last one. */
+    @Test
+    fun streamingOverPhonePath() = runBlocking {
+        assumeTrue("no axonhubKey instrumentation arg", key.isNotBlank())
+        val graph = dev.flecart.reading.data.DataModule.create(InstrumentationRegistry.getInstrumentation().targetContext)
+        graph.aiSettings.save(AiConfig("https://axon.home.arpa/anthropic", key, maxTokens = 200))
+        try {
+            val partials = java.util.Collections.synchronizedList(mutableListOf<String>())
+            val reply = graph.ai.complete(
+                "Answer in simple Chinese.",
+                listOf(dev.flecart.reading.model.ChatMessage(dev.flecart.reading.model.ChatRole.USER, "用三句话介绍长城。")),
+            ) { partials += it }.getOrThrow()
+            assertTrue("only ${partials.size} partials", partials.size >= 3)
+            assertTrue(partials.zipWithNext().all { (a, b) -> b.startsWith(a) && b.length > a.length })
+            assertEquals(reply, partials.last())
+        } finally {
+            clearSavedSettings()
+        }
+    }
+
     private fun clearSavedSettings() {
         InstrumentationRegistry.getInstrumentation().targetContext
             .getSharedPreferences(dev.flecart.reading.data.repo.AiSettingsRepositoryImpl.PREFS_NAME, android.content.Context.MODE_PRIVATE)

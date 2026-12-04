@@ -103,6 +103,9 @@ internal class ReviewViewModel(private val graph: AppGraph, private val clock: (
         private set
     var useIt by mutableStateOf(UseItView())
         private set
+    /** The tutor's reply so far while a use-it request streams ("" otherwise). Written from the network thread. */
+    var useItStreamed by mutableStateOf("")
+        private set
 
     // ---- due cards --------------------------------------------------------------------------------
 
@@ -296,16 +299,18 @@ internal class ReviewViewModel(private val graph: AppGraph, private val clock: (
     private fun request() {
         val word = useIt.current ?: return
         useIt = useIt.copy(busy = true, error = null)
+        useItStreamed = ""
         val history = aiHistory
         val sys = system
         viewModelScope.launch {
             val reply = try {
-                graph.ai.complete(sys, history)
+                graph.ai.complete(sys, history) { useItStreamed = TutorProtocol.streamingText(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Result.failure(e)
             }
+            useItStreamed = ""
             reply.fold(
                 onSuccess = { raw ->
                     val parsed = TutorProtocol.parse(raw)

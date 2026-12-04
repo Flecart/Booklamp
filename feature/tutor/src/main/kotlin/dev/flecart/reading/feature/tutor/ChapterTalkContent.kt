@@ -176,6 +176,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.Conversation(
     val listState = rememberLazyListState()
     val itemCount = ui.bubbles.size + (if (ui.typing) 1 else 0) + (if (ui.error != null) 1 else 0)
     LaunchedEffect(itemCount) { if (itemCount > 0) listState.animateScrollToItem(itemCount - 1) }
+    // Keep the bottom of a growing streamed reply in view.
+    LaunchedEffect(ui.streamed.length) { if (ui.streamed.isNotEmpty()) listState.scrollToItem(itemCount - 1, Int.MAX_VALUE) }
     LazyColumn(
         Modifier.weight(1f).fillMaxWidth().testTag(TalkTags.LIST),
         state = listState,
@@ -186,7 +188,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.Conversation(
             item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
         }
         itemsIndexed(ui.bubbles) { _, b -> ChatBubble(b) }
-        if (ui.typing) item { TypingBubble() }
+        if (ui.typing) item { TypingBubble(ui.streamed) }
         if (ui.error != null) item { ErrorBubble(ui.error, onRetry) }
     }
     ui.skillChange?.let { change ->
@@ -218,7 +220,11 @@ private fun ChatBubble(b: Bubble) {
 }
 
 @Composable
-private fun TypingBubble() {
+private fun TypingBubble(streamed: String) {
+    if (streamed.isNotEmpty()) {
+        Box(Modifier.testTag(TalkTags.TYPING)) { ChatBubble(Bubble(ChatRole.ASSISTANT, streamed)) }
+        return
+    }
     Row(Modifier.fillMaxWidth()) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,

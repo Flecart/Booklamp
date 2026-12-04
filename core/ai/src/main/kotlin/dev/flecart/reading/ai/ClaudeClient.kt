@@ -10,6 +10,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -28,26 +30,38 @@ import kotlin.coroutines.resumeWithException
  * Body: {model, max_tokens, system, messages:[{role, content}]}. Returns concatenated text blocks.
  * Errors -> Result.failure(AiException) with a human-readable message (network error vs HTTP status).
  * Must run on Dispatchers.IO internally (callers may be on Main).
+ *
+ * Streaming (additive): pass [complete]'s `onText` to request `"stream": true`. It is called on a
+ * background thread with the full text received so far, after each text delta; the returned
+ * Result is the same final text (or the same errors) as without streaming.
  */
 class ClaudeClient(
     private val config: AiConfig,
     private val http: OkHttpClient = OkHttpClient(),
 ) {
-    suspend fun complete(system: String, messages: List<ChatMessage>, maxTokens: Int = config.maxTokens): Result<String> =
+    suspend fun complete(
+        system: String,
+        messages: List<ChatMessage>,
+        maxTokens: Int = config.maxTokens,
+        onText: ((String) -> Unit)? = null,
+    ): Result<String> =
         withContext(Dispatchers.IO) {
             val request = try {
-                buildRequest(system, messages, maxTokens)
+                buildRequest(system, messages, maxTokens, stream = onText != null)
             } catch (e: IllegalArgumentException) {
                 return@withContext Result.failure(AiException("Invalid base URL or API key: ${e.message}", cause = e))
             }
             val (code, body) = try {
-                http.newCall(request).await()
+                http.newCall(request).await(onText?.let { SseText(it) })
+            } catch (e: AiException) {
+                return@withContext Result.failure(e)
             } catch (e: IOException) {
                 return@withContext Result.failure(
                     AiException("Network error: ${e.message ?: e.javaClass.simpleName} (is the VPN on?)", cause = e),
                 )
             }
             if (code !in 200..299) return@withContext Result.failure(httpError(code, body))
+            if (onText != null) return@withContext Result.success(body)
             try {
                 val parsed = JSON.decodeFromString(MessagesResponse.serializer(), body)
                 Result.success(parsed.content.filter { it.type == "text" }.joinToString("") { it.text.orEmpty() })
@@ -81,11 +95,12 @@ class ClaudeClient(
         }
     }
 
-    private fun buildRequest(system: String, messages: List<ChatMessage>, maxTokens: Int): Request {
+    private fun buildRequest(system: String, messages: List<ChatMessage>, maxTokens: Int, stream: Boolean = false): Request {
         val payload = MessagesRequest(
             model = config.model,
             maxTokens = maxTokens,
             system = system.ifEmpty { null },
+            stream = stream.takeIf { it },
             messages = messages.map {
                 WireMessage(role = if (it.role == ChatRole.USER) "user" else "assistant", content = it.text)
             },
@@ -121,8 +136,40 @@ class ClaudeClient(
     }
 }
 
-/** Executes the call asynchronously; cancelling the coroutine cancels the OkHttp call. */
-private suspend fun Call.await(): Pair<Int, String> = suspendCancellableCoroutine { cont ->
+/**
+ * Accumulates the text of an Anthropic SSE stream (`event:`/`data:` lines, with or without a space
+ * after the colon). Reports the text so far to [onText] after every text delta; a mid-stream
+ * `error` event becomes an [AiException].
+ */
+internal class SseText(private val onText: (String) -> Unit) {
+    private val text = StringBuilder()
+
+    fun line(line: String) {
+        if (!line.startsWith("data:")) return
+        val event = runCatching { SSE_JSON.parseToJsonElement(line.substring(5).trim()).jsonObject }.getOrNull() ?: return
+        when (event["type"]?.jsonPrimitive?.content) {
+            "content_block_delta" -> {
+                val delta = event["delta"]?.jsonObject ?: return
+                if (delta["type"]?.jsonPrimitive?.content != "text_delta") return
+                text.append(delta["text"]?.jsonPrimitive?.content.orEmpty())
+                onText(text.toString())
+            }
+            "error" -> throw AiException(
+                "Stream error: " + (event["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content ?: "unknown"),
+            )
+        }
+    }
+
+    fun result(): String = text.toString()
+
+    private companion object { val SSE_JSON = Json { ignoreUnknownKeys = true } }
+}
+
+/**
+ * Executes the call asynchronously; cancelling the coroutine cancels the OkHttp call.
+ * With [sse], a 2xx body is read line by line as it arrives and the accumulated text is returned.
+ */
+private suspend fun Call.await(sse: SseText? = null): Pair<Int, String> = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { runCatching { cancel() } }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
@@ -131,7 +178,15 @@ private suspend fun Call.await(): Pair<Int, String> = suspendCancellableCoroutin
 
         override fun onResponse(call: Call, response: Response) {
             val result = try {
-                response.use { it.code to (it.body?.string() ?: "") }
+                response.use {
+                    val source = it.body?.source()
+                    if (sse == null || !it.isSuccessful || source == null) return@use it.code to (it.body?.string() ?: "")
+                    while (cont.isActive) sse.line(source.readUtf8Line() ?: break)
+                    it.code to sse.result()
+                }
+            } catch (e: AiException) {
+                if (cont.isActive) cont.resumeWithException(e)
+                return
             } catch (e: IOException) {
                 if (cont.isActive) cont.resumeWithException(e)
                 return
@@ -147,6 +202,7 @@ private data class MessagesRequest(
     @SerialName("max_tokens") val maxTokens: Int,
     val system: String? = null,
     val messages: List<WireMessage>,
+    val stream: Boolean? = null,
 )
 
 @Serializable

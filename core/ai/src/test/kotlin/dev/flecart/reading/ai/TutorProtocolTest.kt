@@ -86,4 +86,10 @@ class TutorProtocolTest {
             assertTrue(!p.contains("{{") && !p.contains("<!--"))
         }
     }
+
+    @Test fun streamingTextHidesProtocolFence() {
+        assertEquals("你说得对。", TutorProtocol.streamingText("你说得对。\n\n```json\n{\"skill_up"))
+        assertEquals("你说得对。", TutorProtocol.streamingText("你说得对。\n\n``"))
+        assertEquals("普通文字", TutorProtocol.streamingText("普通文字"))
+    }
 }

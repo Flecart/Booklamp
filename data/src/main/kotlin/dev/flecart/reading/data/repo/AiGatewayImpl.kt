@@ -14,7 +14,7 @@ import okhttp3.OkHttpClient
 /** The subset of [ClaudeClient] the gateway needs (seam for tests). */
 interface AiBackend {
     suspend fun probe(): ProbeResult
-    suspend fun complete(system: String, messages: List<ChatMessage>): Result<String>
+    suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)?): Result<String>
 }
 
 class AiGatewayImpl(
@@ -36,11 +36,11 @@ class AiGatewayImpl(
         return AiStatus(hintFor(probe, vpn), vpn, probe)
     }
 
-    override suspend fun complete(system: String, messages: List<ChatMessage>): Result<String> {
+    override suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)?): Result<String> {
         val config = settings.config().first()
             ?: return Result.failure(AiException("AI is not configured: set the AxonHub URL and API key in Settings"))
         return try {
-            backendFor(config).complete(system, messages)
+            backendFor(config).complete(system, messages, onText)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -78,8 +78,8 @@ class AiGatewayImpl(
                         val client = ClaudeClient(config, http)
                         object : AiBackend {
                             override suspend fun probe() = client.probe()
-                            override suspend fun complete(system: String, messages: List<ChatMessage>) =
-                                client.complete(system, messages)
+                            override suspend fun complete(system: String, messages: List<ChatMessage>, onText: ((String) -> Unit)?) =
+                                client.complete(system, messages, onText = onText)
                         }.also { cached = config to it }
                     }
                 }

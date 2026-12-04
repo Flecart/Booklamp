@@ -32,6 +32,15 @@ object TutorProtocol {
     private const val FENCE = "```"
     private val JSON = Json { ignoreUnknownKeys = true; isLenient = true }
 
+    /**
+     * What to show while a reply is still streaming: everything before the first ```json fence (the
+     * protocol blocks come last), without a half-typed fence. Use [parse] on the final text.
+     */
+    fun streamingText(partial: String): String {
+        val fence = partial.indexOf(FENCE + "json", ignoreCase = true)
+        return (if (fence >= 0) partial.substring(0, fence) else partial).trimEnd().trimEnd('`').trimEnd()
+    }
+
     fun parse(reply: String): Parsed {
         var rest = reply.trimEnd()
         val updates = mutableListOf<SkillUpdate>()
