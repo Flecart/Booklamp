@@ -168,8 +168,8 @@ class AiException(message: String, val httpCode: Int? = null, cause: Throwable? 
 
 /** Loads prompt templates from resources/prompts/<name>.md and fills {{placeholders}}. Unknown placeholder -> error. */
 object Prompts {
-    private val PLACEHOLDER = Regex("""\{\{\s*([A-Za-z0-9_]+)\s*}}""")
-    private val ANY_PLACEHOLDER = Regex("""\{\{.*?}}""")
+    private val PLACEHOLDER = Regex("""\{\{\s*([A-Za-z0-9_]+)\s*\}\}""")
+    private val ANY_PLACEHOLDER = Regex("""\{\{.*?\}\}""")
     private val HTML_COMMENT = Regex("""<!--.*?-->[ \t]*\r?\n?""", RegexOption.DOT_MATCHES_ALL)
 
     fun load(name: String): String {
