@@ -43,7 +43,7 @@ Requirements:
 - Android SDK with platform 35. Point `local.properties` at it with `sdk.dir=...`, or set `ANDROID_HOME`.
 - Python 3 with `requests`, to build the dictionary.
 
-The dictionary database is not committed (it is generated, about 17 MB). Build it once before the first Gradle build:
+The dictionary database is not committed (it is generated, about 22 MB). Build it once before the first Gradle build:
 
 ```sh
 python3 -m venv tools/.venv

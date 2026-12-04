@@ -13,8 +13,8 @@ Dictionary data
 ---------------
 
 The dictionary database (data/src/main/assets/cedict.db) is not stored in this
-repository. tools/build_dict.py builds it from CC-CEDICT, complete-hsk-vocabulary
-and jieba.
+repository. tools/build_dict.py builds it from CC-CEDICT, complete-hsk-vocabulary,
+jieba and chinese-xinhua.
 
 CC-CEDICT
   Chinese-English dictionary, MDBG export
@@ -35,12 +35,13 @@ jieba dict.txt (word frequency ranks)
   https://github.com/fxsjy/jieba
   License: MIT. Copyright (c) 2013 Sun Junyi
 
-Other data and code
--------------------
-
-chinese-xinhua idiom.json (chengyu list)
+chinese-xinhua idiom.json (chengyu with Chinese explanations, added as extra
+dictionary entries)
   https://github.com/pwxcoo/chinese-xinhua
   License: MIT. Copyright (c) 2018 PWXCOO
+
+Other code
+----------
 
 py-fsrs (FSRS-5 scheduler)
   https://github.com/open-spaced-repetition/py-fsrs

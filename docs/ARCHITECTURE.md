@@ -98,11 +98,11 @@ Replies end with machine-readable fenced `json` blocks:
 
 ### Per-book lexicon
 
-Novels are full of names, places, sects and 成语 that CC-CEDICT lacks. Without them the segmenter splits a name such as 越之恒 into single characters. `BookLexiconRepository` adds the book's terms (`BookTerm`, of kind `NAME`, `PLACE`, `GROUP`, `IDIOM` or `TERM`) from two sources:
+Novels are full of names, places, sects and 成语 that CC-CEDICT lacks. Without them the segmenter splits a name such as 林晚舟 into single characters. `BookLexiconRepository` adds the book's terms (`BookTerm`, of kind `NAME`, `PLACE`, `GROUP`, `IDIOM` or `TERM`) from two sources:
 - **Offline mining** (`ensureMined`): recurring names found once per book.
 - **AI pass** (`discoverWithAi`, `ChapterTerms`): runs once for each chapter and keeps only terms that literally occur in the chapter text.
 
-`BookLexicon` counts terms as words. The segmenter prefers fewer, longer tokens, so it keeps each term whole.
+`BookLexicon` adds the terms to the segmenter's dictionary. The segmenter prefers fewer, longer tokens, so it keeps each term whole. Names (`NAME`, `PLACE`, `GROUP`) are never treated as unknown words: they get no highlight and no cards, and they are left out of coverage. `IDIOM` and `TERM` entries are ordinary words you can learn.
 
 ## AI path
 
