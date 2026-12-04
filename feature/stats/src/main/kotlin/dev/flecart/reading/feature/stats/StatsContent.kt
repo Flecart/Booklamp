@@ -27,6 +27,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,7 +73,15 @@ internal fun StatsContent(graph: AppGraph, nowMillis: Long) {
     )
     LaunchedEffect(vm, nowMillis) { vm.refresh(nowMillis) }
     val ui by vm.ui.collectAsStateWithLifecycle()
-    StatsBody(ui = ui, onAdd = vm::addToReview)
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(ui.message) {
+        val msg = ui.message ?: return@LaunchedEffect
+        try { snackbar.showSnackbar(msg) } finally { vm.messageShown(msg) }
+    }
+    Box(Modifier.fillMaxSize()) {
+        StatsBody(ui = ui, onAdd = vm::addToReview)
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp).testTag("stats_snackbar"))
+    }
 }
 
 @Composable
@@ -346,7 +356,11 @@ private fun PreLearnRow(bookId: Long, chapterIndex: Int, w: PreLearnWord, status
         val inReview = status != WordStatus.NEW
         if (inReview) {
             TextButton(onClick = {}, enabled = false, modifier = Modifier.testTag("add_${bookId}_${w.word}")) {
-                Text(if (status == WordStatus.LEARNING) "In review" else "Known")
+                Text(when (status) {
+                    WordStatus.LEARNING -> "In review"
+                    WordStatus.IGNORED -> "Ignored"
+                    else -> "Known"
+                })
             }
         } else {
             FilledTonalButton(

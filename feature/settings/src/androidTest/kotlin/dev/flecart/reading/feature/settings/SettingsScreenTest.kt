@@ -16,7 +16,13 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.compose.ui.test.hasText
+import dev.flecart.reading.data.repo.AiGateway
+import dev.flecart.reading.data.repo.AiSettingsRepository
 import dev.flecart.reading.data.repo.AiStatus
+import dev.flecart.reading.data.repo.AppGraph
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import dev.flecart.reading.data.repo.NetworkHint
 import dev.flecart.reading.model.AiConfig
 import dev.flecart.reading.model.ProbeResult
@@ -40,19 +46,31 @@ class SettingsScreenTest {
         ReaderPrefs.prefs(context).edit().clear().commit()
     }
 
-    private fun setScreen() {
+    private var redoCalls = 0
+    private var restarts = 0
+
+    private fun setScreen(graph: AppGraph = fake, streams: BackupStreams? = null) {
         rule.setContent {
             ShudengTheme(dark = false) {
                 CompositionLocalProvider(
-                    LocalAppGraph provides fake,
+                    LocalAppGraph provides graph,
                     LocalVpnSettingsOpener provides { _: Context -> vpnOpened++ },
-                ) { SettingsScreen() }
+                    LocalBackupStreams provides streams,
+                    LocalAppRestarter provides { _: Context -> restarts++ },
+                ) { SettingsScreen(onRedoPlacement = { redoCalls++ }) }
             }
         }
     }
 
+    /** FakeAppGraph.ai is an anonymous object; read its recorded probe config reflectively. */
+    private fun lastProbedConfig(): AiConfig? {
+        val m = fake.ai.javaClass.getDeclaredMethod("getLastProbedConfig").apply { isAccessible = true }
+        return m.invoke(fake.ai) as AiConfig?
+    }
+
     @Test fun savePersistsConfig() {
         setScreen()
+        rule.onNodeWithTag(Tags.BASE_URL).performTextClearance()
         rule.onNodeWithTag(Tags.BASE_URL).performTextInput("http://10.0.0.5:8090/anthropic")
         rule.onNodeWithTag(Tags.API_KEY).performTextInput("sk-secret")
         rule.onNodeWithTag(Tags.MAX_TOKENS).performTextClearance()
@@ -83,8 +101,8 @@ class SettingsScreenTest {
         AiStatus(NetworkHint.OK, vpnActive = true, probe = ProbeResult.Ok) to AiText.OK,
         AiStatus(NetworkHint.VPN_OFF, vpnActive = false, probe = ProbeResult.Unreachable("timeout")) to AiText.VPN_OFF,
         AiStatus(NetworkHint.VPN_ON_BUT_UNREACHABLE, vpnActive = true, probe = ProbeResult.Unreachable("timeout")) to AiText.VPN_UNREACHABLE,
-        AiStatus(NetworkHint.AUTH_FAILED, vpnActive = true, probe = ProbeResult.AuthFailed(401)) to AiText.AUTH_FAILED,
-        AiStatus(NetworkHint.NOT_CONFIGURED, vpnActive = false, probe = null) to AiText.NOT_CONFIGURED,
+        AiStatus(NetworkHint.AUTH_FAILED, vpnActive = true, probe = ProbeResult.AuthFailed(401)) to AiText.SETTINGS_AUTH_FAILED,
+        AiStatus(NetworkHint.NOT_CONFIGURED, vpnActive = false, probe = null) to AiText.SETTINGS_NOT_CONFIGURED,
         AiStatus(NetworkHint.OTHER_ERROR, vpnActive = true, probe = ProbeResult.BadResponse(500, "boom")) to "${AiText.OTHER_ERROR}: HTTP 500: boom",
     )
 
@@ -100,6 +118,108 @@ class SettingsScreenTest {
             rule.onNodeWithTag(Tags.TEST_RESULT).assertTextContains(expected)
             rule.onNodeWithTag(Tags.TEST_VPN).assertTextContains(if (status.vpnActive) AiText.VPN_ACTIVE else AiText.VPN_INACTIVE)
         }
+    }
+
+    @Test fun prefillsDefaultsWhenNothingSaved() {
+        setScreen()
+        rule.waitForIdle()
+        rule.onNodeWithTag(Tags.BASE_URL).assertTextContains(DEFAULT_BASE_URL)
+        rule.onNodeWithTag(Tags.MODEL).assertTextContains(DEFAULT_MODEL)
+        rule.onNodeWithTag(Tags.EMULATOR_URL).performScrollTo().performClick()
+        rule.onNodeWithTag(Tags.BASE_URL).assertTextContains(EMULATOR_BASE_URL)
+    }
+
+    @Test fun testConnectionProbesCurrentFormValues() {
+        fake.aiConfig.value = AiConfig("http://saved:8090/anthropic", "sk-saved", "claude-sonnet-5-5", 1024)
+        fake.aiStatus = AiStatus(NetworkHint.OK, vpnActive = true, probe = ProbeResult.Ok)
+        setScreen()
+        rule.waitForIdle()
+        rule.onNodeWithTag(Tags.BASE_URL).performTextClearance()
+        rule.onNodeWithTag(Tags.BASE_URL).performTextInput("http://typed:8090/anthropic")
+        rule.onNodeWithTag(Tags.API_KEY).performTextInput("sk-typed")
+        rule.onNodeWithTag(Tags.TEST).performScrollTo().performClick()
+        rule.waitUntil(3_000) { lastProbedConfig() != null }
+        assertEquals(AiConfig("http://typed:8090/anthropic", "sk-typed", "claude-sonnet-5-5", 1024), lastProbedConfig())
+        // Unsaved: the stored config is untouched.
+        assertEquals("http://saved:8090/anthropic", fake.aiConfig.value?.baseUrl)
+        rule.onNodeWithTag(Tags.TEST_RESULT).assertTextContains(AiText.OK)
+    }
+
+    @Test fun testConnectionExceptionIsShown() {
+        val throwing = object : AppGraph by fake {
+            override val ai = object : AiGateway by fake.ai {
+                override suspend fun status(config: AiConfig?): AiStatus = throw IllegalStateException("kaboom")
+            }
+        }
+        setScreen(throwing)
+        rule.onNodeWithTag(Tags.TEST).performScrollTo().performClick()
+        rule.waitUntil(3_000) { rule.onAllNodesWithTagExists(Tags.TEST_RESULT) }
+        rule.onNodeWithTag(Tags.TEST_RESULT).assertTextContains("${AiText.OTHER_ERROR}: kaboom")
+    }
+
+    @Test fun saveExceptionIsShown() {
+        val throwing = object : AppGraph by fake {
+            override val aiSettings = object : AiSettingsRepository by fake.aiSettings {
+                override suspend fun save(config: AiConfig) = throw java.io.IOException("disk full")
+            }
+        }
+        setScreen(throwing)
+        rule.onNodeWithTag(Tags.API_KEY).performTextInput("sk-secret")
+        rule.onNodeWithTag(Tags.SAVE).performScrollTo().performClick()
+        rule.waitUntil(3_000) { rule.onAllNodesWithTagExists(Tags.SAVE_ERROR) }
+        rule.onNodeWithTag(Tags.SAVE_ERROR).assertTextContains("disk full", substring = true)
+    }
+
+    @Test fun exportWritesBackupAndShowsSnackbar() {
+        val out = ByteArrayOutputStream()
+        setScreen(streams = BackupStreams(openExport = { out }, openImport = { error("unused") }))
+        rule.onNodeWithTag(Tags.EXPORT).performScrollTo().performClick()
+        rule.waitUntil(5_000) { fake.exported == 1 }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText(BackupText.EXPORTED)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("fake-backup", out.toByteArray().decodeToString())
+        rule.onNodeWithTag(Tags.BACKUP_ERROR).assertDoesNotExist()
+    }
+
+    @Test fun backupFileNameHasDate() {
+        val cal = java.util.Calendar.getInstance().apply { set(2026, java.util.Calendar.DECEMBER, 4) }
+        assertEquals("shudeng-backup-20261204.zip", backupFileName(cal.time))
+    }
+
+    @Test fun restoreInvalidStreamShowsError() {
+        setScreen(streams = BackupStreams(openExport = { error("unused") }, openImport = { ByteArrayInputStream("junk".toByteArray()) }))
+        rule.onNodeWithTag(Tags.RESTORE).performScrollTo().performClick()
+        rule.onNodeWithText(BackupText.CONFIRM_TEXT).assertIsDisplayed()
+        rule.onNodeWithTag(Tags.RESTORE_CONFIRM).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists(Tags.BACKUP_ERROR) }
+        rule.onNodeWithTag(Tags.BACKUP_ERROR).assertTextContains(BackupText.NOT_A_BACKUP, substring = true)
+        assertEquals(0, fake.imported)
+        rule.onNodeWithTag(Tags.RESTART_DIALOG).assertDoesNotExist()
+    }
+
+    @Test fun restoreValidBackupAsksToRestart() {
+        setScreen(streams = BackupStreams(openExport = { error("unused") }, openImport = { ByteArrayInputStream("fake-backup".toByteArray()) }))
+        rule.onNodeWithTag(Tags.RESTORE).performScrollTo().performClick()
+        rule.onNodeWithTag(Tags.RESTORE_CONFIRM).performClick()
+        rule.waitUntil(5_000) { fake.imported == 1 }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTagExists(Tags.RESTART) }
+        rule.onNodeWithText(BackupText.RESTART_TITLE).assertIsDisplayed()
+        rule.onNodeWithTag(Tags.RESTART).performClick()
+        rule.runOnIdle { assertEquals(1, restarts) }
+    }
+
+    @Test fun restoreCancelDoesNothing() {
+        setScreen(streams = BackupStreams(openExport = { error("unused") }, openImport = { ByteArrayInputStream("fake-backup".toByteArray()) }))
+        rule.onNodeWithTag(Tags.RESTORE).performScrollTo().performClick()
+        rule.onNodeWithText(BackupText.CANCEL).performClick()
+        rule.waitForIdle()
+        assertEquals(0, fake.imported)
+        rule.onNodeWithText(BackupText.CONFIRM_TEXT).assertDoesNotExist()
+    }
+
+    @Test fun redoPlacementCallsCallback() {
+        setScreen()
+        rule.onNodeWithTag(Tags.REDO_PLACEMENT).performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(1, redoCalls) }
     }
 
     @Test fun vpnButtonUsesSeam() {

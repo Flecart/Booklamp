@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,6 +52,10 @@ internal object AiText {
     const val VPN_ACTIVE = "VPN: active"
     const val VPN_INACTIVE = "VPN: not active"
     const val EXPLAINER = "AxonHub is reached through your VPN. Turn the VPN on before using AI features."
+
+    // Settings-screen wording ("check Settings" makes no sense when you're already there).
+    const val SETTINGS_NOT_CONFIGURED = "Enter the base URL and API key above, then test again"
+    const val SETTINGS_AUTH_FAILED = "AxonHub rejected the API key – check the key above"
 }
 
 internal object Tags {
@@ -69,7 +74,16 @@ internal object Tags {
     const val TEST = "settings_test"
     const val TEST_RESULT = "settings_test_result"
     const val TEST_VPN = "settings_test_vpn"
-    const val UNSAVED_NOTE = "settings_unsaved_note"
+    const val SAVE_ERROR = "settings_save_error"
+    const val EMULATOR_URL = "settings_emulator_url"
+    const val EXPORT = "settings_export"
+    const val RESTORE = "settings_restore"
+    const val BACKUP_PROGRESS = "settings_backup_progress"
+    const val BACKUP_ERROR = "settings_backup_error"
+    const val RESTORE_CONFIRM = "settings_restore_confirm"
+    const val RESTART_DIALOG = "settings_restart_dialog"
+    const val RESTART = "settings_restart"
+    const val REDO_PLACEMENT = "settings_redo_placement"
     const val VPN_BUTTON = "settings_vpn_button"
     const val FONT_SLIDER = "settings_font_slider"
     const val FONT_VALUE = "settings_font_value"
@@ -99,6 +113,13 @@ internal fun hintMessage(status: AiStatus): String = when (status.hint) {
     NetworkHint.OTHER_ERROR -> "${AiText.OTHER_ERROR}: ${probeMessage(status.probe)}"
 }
 
+/** Test-connection result text on the Settings screen (differs from the banner for setup-related hints). */
+internal fun settingsHintMessage(status: AiStatus): String = when (status.hint) {
+    NetworkHint.NOT_CONFIGURED -> AiText.SETTINGS_NOT_CONFIGURED
+    NetworkHint.AUTH_FAILED -> AiText.SETTINGS_AUTH_FAILED
+    else -> hintMessage(status)
+}
+
 internal fun hintIcon(hint: NetworkHint): ImageVector = when (hint) {
     NetworkHint.OK -> Icons.Filled.CheckCircle
     NetworkHint.VPN_OFF, NetworkHint.VPN_ON_BUT_UNREACHABLE -> Icons.Filled.Warning
@@ -122,17 +143,23 @@ internal fun hintShowsRetry(hint: NetworkHint) =
  * Opens the system VPN settings, falling back to wireless settings when no activity handles it.
  * try/catch instead of resolveActivity: package visibility (API 30+) makes resolveActivity unreliable.
  */
-fun openVpnSettings(context: Context) = openVpnSettings { context.startActivity(it) }
+fun openVpnSettings(context: Context) {
+    if (!openVpnSettings { context.startActivity(it) }) {
+        Toast.makeText(context, "Couldn't open system settings – open your VPN app directly", Toast.LENGTH_LONG).show()
+    }
+}
 
-internal fun openVpnSettings(start: (Intent) -> Unit) {
+/** Returns false when no settings screen could be opened at all (never throws ActivityNotFoundException). */
+internal fun openVpnSettings(start: (Intent) -> Unit): Boolean {
     val actions = listOf(Settings.ACTION_VPN_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_SETTINGS)
-    for ((i, action) in actions.withIndex()) {
+    for (action in actions) {
         try {
-            start(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return
-        } catch (e: ActivityNotFoundException) {
-            if (i == actions.lastIndex) throw e
+            start(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true
+        } catch (_: ActivityNotFoundException) {
+            // try the next, more generic screen
         }
     }
+    return false
 }
 
 /** Test seam: what "Open VPN settings" does. Tests provide a recording lambda instead of firing a real intent. */

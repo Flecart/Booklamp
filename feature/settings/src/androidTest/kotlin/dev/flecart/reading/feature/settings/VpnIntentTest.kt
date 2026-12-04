@@ -23,4 +23,11 @@ class VpnIntentTest {
         openVpnSettings { tried += it.action; if (it.action == Settings.ACTION_VPN_SETTINGS) throw ActivityNotFoundException() }
         assertEquals(listOf(Settings.ACTION_VPN_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS), tried)
     }
+
+    @Test fun returnsFalseWhenNothingHandlesIt() {
+        var tries = 0
+        val opened = openVpnSettings { tries++; throw ActivityNotFoundException() }
+        assertEquals(false, opened)
+        assertEquals(3, tries)
+    }
 }
