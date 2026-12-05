@@ -5,12 +5,14 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import dev.flecart.reading.ui.LocalAppGraph
 import dev.flecart.reading.ui.ShudengTheme
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.NavigationBar
@@ -60,8 +62,15 @@ fun AppNav(openUri: Uri? = null, freshLaunch: Boolean = true) {
     // "Open with 书灯" on an .epub file: import it, then jump to the reader.
     // First launch: calibrate known words before the reader paints everything as "new".
     // Only on a fresh launch: after recreation the restored back stack already has the right screen.
+    // Otherwise reopen the book that was open when the app was closed (Back from it leads to the shelf).
     LaunchedEffect(Unit) {
-        if (freshLaunch && openUri == null && !PlacementState.isDone(context)) nav.navigate("placement")
+        if (!freshLaunch || openUri != null) return@LaunchedEffect
+        if (!PlacementState.isDone(context)) {
+            nav.navigate("placement")
+            return@LaunchedEffect
+        }
+        val last = LastBook.get(context) ?: return@LaunchedEffect
+        if (graph.library.books().first().any { it.id == last }) nav.navigate("reader/$last") else LastBook.clear(context)
     }
     LaunchedEffect(openUri) {
         if (openUri == null) return@LaunchedEffect
@@ -93,9 +102,16 @@ fun AppNav(openUri: Uri? = null, freshLaunch: Boolean = true) {
         NavHost(nav, startDestination = "library", modifier = Modifier.padding(pad)) {
             composable("library") { LibraryScreen(onOpenBook = { nav.navigate("reader/$it") }) }
             composable("reader/{bookId}", arguments = listOf(navArgument("bookId") { type = NavType.LongType })) {
+                val bookId = it.arguments!!.getLong("bookId")
+                LaunchedEffect(bookId) { LastBook.set(context, bookId) }
+                val leave = {
+                    LastBook.clear(context)
+                    nav.popBackStack()
+                }
+                BackHandler { leave() }
                 ReaderScreen(
-                    bookId = it.arguments!!.getLong("bookId"),
-                    onBack = { nav.popBackStack() },
+                    bookId = bookId,
+                    onBack = { leave() },
                     onChapterTalk = { b, c -> nav.navigate("tutor/$b/$c") },
                 )
             }
