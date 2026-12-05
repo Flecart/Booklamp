@@ -80,15 +80,18 @@ internal data class ExplainUi(
 /**
  * The explain-sentence chat. [start] probes the AI and sends [first]; [send] adds follow-ups. Replies
  * stream into [ui]: the gateway calls back on a background thread, and a StateFlow is safe to update there.
- * [system] builds the system prompt once, for the first request.
+ * [system] builds the system prompt once, for the first request. A [saved] transcript (from an earlier
+ * visit) is shown as is and can be followed up; [onReply] gets the transcript after every answer.
  */
 internal class ExplainChat(
     private val graph: AppGraph,
     private val scope: CoroutineScope,
     private val first: String,
+    saved: List<ChatMessage>? = null,
+    private val onReply: (List<ChatMessage>) -> Unit = {},
     private val system: suspend () -> String,
 ) {
-    private val _ui = MutableStateFlow(ExplainUi())
+    private val _ui = MutableStateFlow(ExplainUi(transcript = saved.orEmpty()))
     val ui: StateFlow<ExplainUi> = _ui.asStateFlow()
     private var systemPrompt: String? = null
 
@@ -157,6 +160,7 @@ internal class ExplainChat(
                     onFailure = { e -> ui.copy(streamed = null, error = e.message ?: e::class.java.simpleName) },
                 )
             }
+            if (result.isSuccess) onReply(_ui.value.transcript)
         }
     }
 }

@@ -5,10 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -24,20 +24,20 @@ private fun hasPleco(context: Context) =
     context.packageManager.queryIntentActivities(plecoSearch("字"), 0).isNotEmpty()
 
 /**
- * A small "Pleco" button that looks [word] up in Pleco; nothing when Pleco is not installed. [before] runs
+ * A small "Pleco" pill that looks [word] up in Pleco; nothing when Pleco is not installed. [before] runs
  * first (closing the sheet), so Back from Pleco returns to the page.
  */
 @Composable
 internal fun PlecoButton(word: String, before: () -> Unit = {}) {
     val context = LocalContext.current
     if (!remember { hasPleco(context) }) return
-    TextButton(
+    FilledTonalButton(
         onClick = {
             before()
             try { context.startActivity(plecoSearch(word)) } catch (_: ActivityNotFoundException) {}
         },
-        contentPadding = PaddingValues(horizontal = 8.dp),
-        modifier = Modifier.heightIn(min = 32.dp).testTag(ReaderTags.PLECO),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+        modifier = Modifier.height(30.dp).testTag(ReaderTags.PLECO),
     ) {
         Text("Pleco", style = MaterialTheme.typography.labelMedium)
     }

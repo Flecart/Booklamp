@@ -1,5 +1,9 @@
 package dev.flecart.reading.feature.reader
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import java.io.File
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -233,8 +237,15 @@ private fun statusLabel(s: WordStatus) = when (s) {
 @Composable
 internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, lexicon: BookLexicon, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val chat = remember {
-        ExplainChat(graph, scope, first = selection.question ?: EXPLAIN_START) {
+        val first = selection.question ?: EXPLAIN_START
+        val cache = ExplainCache(File(context.cacheDir, "explain"))
+        ExplainChat(
+            graph, scope, first,
+            saved = cache.get(selection.sentence, first),
+            onReply = { transcript -> graph.appScope.launch(Dispatchers.IO) { cache.put(selection.sentence, first, transcript) } },
+        ) {
             val words = sentenceWords(selection.words, graph.words.statuses().first(), lexicon)
             TutorProtocol.explainChatSystem(selection.sentence, selection.paragraph, words.new, words.learning, words.names)
         }
