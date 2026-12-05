@@ -83,9 +83,20 @@ interface CardRepository {
     suspend fun recordUseIt(word: String, rating: Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card?
 }
 
+/** Saved AI setups (e.g. AxonHub over VPN, a public API key): names in saved order and the active one. */
+data class AiProfiles(val names: List<String> = emptyList(), val active: String? = null)
+
 interface AiSettingsRepository {
     fun config(): Flow<AiConfig?>               // null until configured
-    suspend fun save(config: AiConfig)            // API key encrypted with an Android Keystore AES-GCM key
+    suspend fun save(config: AiConfig)            // API key encrypted with an Android Keystore AES-GCM key; also updates the active profile
+    /** Profiles (additive): [config] is always the active profile's config. */
+    fun profiles(): Flow<AiProfiles>
+    /** Saves [config] under [name] (new or replacing) and makes it active. */
+    suspend fun saveProfile(name: String, config: AiConfig)
+    /** Makes [name] active: [config] becomes its config. Unknown names are ignored. */
+    suspend fun activate(name: String)
+    /** Forgets [name]; the current [config] stays as it is. */
+    suspend fun deleteProfile(name: String)
 }
 
 enum class NetworkHint { OK, VPN_OFF, VPN_ON_BUT_UNREACHABLE, AUTH_FAILED, NOT_CONFIGURED, OTHER_ERROR }

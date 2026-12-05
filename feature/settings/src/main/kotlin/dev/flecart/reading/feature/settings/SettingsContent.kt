@@ -1,5 +1,9 @@
 package dev.flecart.reading.feature.settings
 
+import dev.flecart.reading.data.repo.AiProfiles
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.AlertDialog
 import dev.flecart.reading.ui.ReaderPrefs
 import android.content.Context
 import android.content.pm.PackageManager
@@ -75,6 +79,7 @@ import kotlin.math.roundToInt
 
 internal const val DEFAULT_BASE_URL = "https://axon.home.arpa/anthropic"
 internal const val EMULATOR_BASE_URL = "http://10.0.2.2:8090/anthropic"
+internal const val ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 internal const val DEFAULT_MODEL = "claude-sonnet-5-5"
 private const val DEFAULT_MAX_TOKENS = 1024
 private const val MAX_TOKENS_LIMIT = 64_000
@@ -107,6 +112,36 @@ internal fun SettingsContent(graph: AppGraph, onOpenVpn: () -> Unit, onRedoPlace
     }
 }
 
+/** A first guess for a new profile's name, from its URL. */
+internal fun suggestedProfileName(baseUrl: String): String = when {
+    "anthropic.com" in baseUrl -> "Anthropic API"
+    "axon" in baseUrl -> "AxonHub"
+    "10.0.2.2" in baseUrl -> "Emulator"
+    else -> baseUrl.substringAfter("://").substringBefore('/').substringBefore(':').ifBlank { "Profile" }
+}
+
+@Composable
+private fun ProfileNameDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Profile name 配置名称") },
+        text = {
+            OutlinedTextField(
+                value = name, onValueChange = { name = it.replace("\n", "").take(40) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag(Tags.PROFILE_NAME),
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim()) }, modifier = Modifier.testTag(Tags.PROFILE_NAME_OK)) {
+                Text("Save")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
 @Composable
 internal fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
@@ -118,6 +153,8 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
     val scope = rememberCoroutineScope()
     val configFlow = remember(graph) { graph.aiSettings.config() }
     val saved by configFlow.collectAsState(initial = null)
+    val profiles by remember(graph) { graph.aiSettings.profiles() }.collectAsState(initial = AiProfiles())
+    var naming by remember { mutableStateOf(false) }
 
     // Prefilled with the usual AxonHub address; replaced by the saved config once it loads.
     var baseUrl by rememberSaveable { mutableStateOf(DEFAULT_BASE_URL) }
@@ -161,11 +198,39 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
         maxTokens = tokens ?: DEFAULT_MAX_TOKENS,
     )
 
-    SectionTitle("AI · AxonHub")
+    /** Puts [c] in the form (after switching profile); the key field stays empty: the saved key is kept. */
+    fun fill(c: AiConfig?) {
+        if (c == null) return
+        baseUrl = c.baseUrl; model = c.model; maxTokens = c.maxTokens.toString()
+        apiKey = ""; showKey = false; justSaved = false; result = null; testError = null
+    }
+
+    SectionTitle("AI · Claude")
     Text(
-        "The AI tutor talks to Claude through your AxonHub proxy.",
+        "The AI tutor talks to Claude: through your AxonHub proxy (over VPN) or with an Anthropic API key. " +
+            "Save each setup as a profile to switch between them.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (profiles.names.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag(Tags.PROFILES),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            profiles.names.forEach { name ->
+                FilterChip(
+                    selected = name == profiles.active,
+                    onClick = {
+                        scope.launch {
+                            graph.aiSettings.activate(name)
+                            fill(graph.aiSettings.config().first())
+                        }
+                    },
+                    label = { Text(name) },
+                    modifier = Modifier.testTag(Tags.profile(name)),
+                )
+            }
+        }
+    }
     OutlinedTextField(
         value = baseUrl, onValueChange = { baseUrl = it; justSaved = false },
         label = { Text("Base URL") },
@@ -176,10 +241,16 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         modifier = Modifier.fillMaxWidth().testTag(Tags.BASE_URL),
     )
-    TextButton(
-        onClick = { baseUrl = EMULATOR_BASE_URL; justSaved = false },
-        modifier = Modifier.testTag(Tags.EMULATOR_URL),
-    ) { Text("Use emulator dev URL", style = MaterialTheme.typography.labelMedium) }
+    Row {
+        TextButton(
+            onClick = { baseUrl = ANTHROPIC_BASE_URL; justSaved = false },
+            modifier = Modifier.testTag(Tags.ANTHROPIC_URL),
+        ) { Text("Anthropic API", style = MaterialTheme.typography.labelMedium) }
+        TextButton(
+            onClick = { baseUrl = EMULATOR_BASE_URL; justSaved = false },
+            modifier = Modifier.testTag(Tags.EMULATOR_URL),
+        ) { Text("Emulator dev URL", style = MaterialTheme.typography.labelMedium) }
+    }
     OutlinedTextField(
         value = apiKey, onValueChange = { apiKey = it; justSaved = false },
         label = { Text("API key") },
@@ -194,7 +265,7 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
         },
         supportingText = {
             if (hasSavedKey) Text("•••• saved – leave empty to keep it", modifier = Modifier.testTag(Tags.KEY_SAVED))
-            else Text("Sent to AxonHub as x-api-key")
+            else Text("Sent as x-api-key")
         },
         modifier = Modifier.fillMaxWidth().testTag(Tags.API_KEY),
     )
@@ -256,6 +327,38 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
             modifier = Modifier.testTag(Tags.TEST),
         ) { Text("Test connection") }
         if (testing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(enabled = canSave, onClick = { naming = true }, modifier = Modifier.testTag(Tags.SAVE_PROFILE)) {
+            Text("Save as profile 存为配置")
+        }
+        profiles.active?.let { active ->
+            TextButton(
+                onClick = { scope.launch { graph.aiSettings.deleteProfile(active) } },
+                modifier = Modifier.testTag(Tags.DELETE_PROFILE),
+            ) { Text("Delete “$active”", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (naming) {
+        ProfileNameDialog(
+            initial = profiles.active ?: suggestedProfileName(baseUrl),
+            onDismiss = { naming = false },
+            onSave = { name ->
+                naming = false
+                val cfg = formConfig()
+                scope.launch {
+                    try {
+                        graph.aiSettings.saveProfile(name, cfg)
+                        fill(cfg)
+                        justSaved = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        saveError = "Couldn't save: ${e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
+                    }
+                }
+            },
+        )
     }
     if (justSaved) {
         Text("Saved ✓", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,

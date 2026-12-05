@@ -41,10 +41,10 @@ import dev.flecart.reading.ui.Brand
 
 /** User-facing strings for AI connectivity. Shared by the banner, the settings screen and the tests. */
 internal object AiText {
-    const val OK = "Connected – AxonHub is reachable"
-    const val VPN_OFF = "AxonHub not reachable – turn on your VPN"
-    const val VPN_UNREACHABLE = "VPN is on but AxonHub is unreachable – check the URL"
-    const val AUTH_FAILED = "AxonHub rejected the API key – check Settings"
+    const val OK = "Connected – the AI server is reachable"
+    const val VPN_OFF = "AI server not reachable – turn on your VPN"
+    const val VPN_UNREACHABLE = "VPN is on but the AI server is unreachable – check the URL"
+    const val AUTH_FAILED = "The AI server rejected the API key – check Settings"
     const val NOT_CONFIGURED = "Set up AI in Settings"
     const val OTHER_ERROR = "AI check failed"
     const val OPEN_VPN = "Open VPN settings"
@@ -59,6 +59,13 @@ internal object AiText {
 }
 
 internal object Tags {
+    const val PROFILES = "settings_ai_profiles"
+    const val SAVE_PROFILE = "settings_ai_save_profile"
+    const val DELETE_PROFILE = "settings_ai_delete_profile"
+    const val PROFILE_NAME = "settings_ai_profile_name"
+    const val PROFILE_NAME_OK = "settings_ai_profile_name_ok"
+    const val ANTHROPIC_URL = "settings_ai_anthropic_url"
+    fun profile(name: String) = "settings_ai_profile:$name"
     const val BANNER = "ai_banner"
     const val BANNER_TEXT = "ai_banner_text"
     const val BANNER_VPN = "ai_banner_vpn"

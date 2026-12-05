@@ -75,22 +75,51 @@ class AiSettingsRepositoryImpl(
     private val cipher: KeystoreCipher = KeystoreCipher(),
 ) : AiSettingsRepository {
 
-    // The listener only signals; decryption happens on IO, not on the main thread that delivers prefs callbacks.
-    override fun config(): Flow<AiConfig?> = callbackFlow {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        trySend(Unit)
-        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }.conflate().map { read() }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    override fun config(): Flow<AiConfig?> = changes().map { read() }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    override fun profiles(): Flow<AiProfiles> =
+        changes().map { AiProfiles(names(), prefs.getString(KEY_ACTIVE, null)) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     override suspend fun save(config: AiConfig) = withContext(Dispatchers.IO) {
         val enc = cipher.encrypt(config.apiKey)
+        val edit = prefs.edit().putConfig("", config, enc)
+        prefs.getString(KEY_ACTIVE, null)?.let { edit.putConfig(prefix(it), config, enc) }
+        edit.commit()
+        Unit
+    }
+
+    override suspend fun saveProfile(name: String, config: AiConfig) = withContext(Dispatchers.IO) {
+        val n = cleanName(name) ?: return@withContext
+        val enc = cipher.encrypt(config.apiKey)
         prefs.edit()
-            .putString(KEY_BASE_URL, config.baseUrl.trim())
-            .putString(KEY_MODEL, config.model)
-            .putInt(KEY_MAX_TOKENS, config.maxTokens)
-            .putString(KEY_API_KEY_ENC, enc)
+            .putConfig(prefix(n), config, enc)
+            .putConfig("", config, enc)
+            .putString(KEY_PROFILES, (names() - n + n).joinToString("\n"))
+            .putString(KEY_ACTIVE, n)
             .commit()
+        Unit
+    }
+
+    override suspend fun activate(name: String) = withContext(Dispatchers.IO) {
+        if (name !in names()) return@withContext
+        val p = prefix(name)
+        prefs.edit()
+            .putString(KEY_BASE_URL, prefs.getString(p + KEY_BASE_URL, null))
+            .putString(KEY_MODEL, prefs.getString(p + KEY_MODEL, null))
+            .putInt(KEY_MAX_TOKENS, prefs.getInt(p + KEY_MAX_TOKENS, AiConfig("", "").maxTokens))
+            .putString(KEY_API_KEY_ENC, prefs.getString(p + KEY_API_KEY_ENC, null))
+            .putString(KEY_ACTIVE, name)
+            .commit()
+        Unit
+    }
+
+    override suspend fun deleteProfile(name: String) = withContext(Dispatchers.IO) {
+        val p = prefix(name)
+        val edit = prefs.edit()
+            .remove(p + KEY_BASE_URL).remove(p + KEY_MODEL).remove(p + KEY_MAX_TOKENS).remove(p + KEY_API_KEY_ENC)
+            .putString(KEY_PROFILES, (names() - name).joinToString("\n"))
+        if (prefs.getString(KEY_ACTIVE, null) == name) edit.remove(KEY_ACTIVE)
+        edit.commit()
         Unit
     }
 
@@ -106,11 +135,36 @@ class AiSettingsRepositoryImpl(
         )
     }
 
+    // The listener only signals; decryption happens on IO, not on the main thread that delivers prefs callbacks.
+    private fun changes(): Flow<Unit> = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(Unit)
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate()
+
+    private fun names(): List<String> =
+        prefs.getString(KEY_PROFILES, null)?.split('\n')?.filter { it.isNotEmpty() }.orEmpty()
+
+    private fun SharedPreferences.Editor.putConfig(prefix: String, c: AiConfig, encryptedKey: String) =
+        putString(prefix + KEY_BASE_URL, c.baseUrl.trim())
+            .putString(prefix + KEY_MODEL, c.model)
+            .putInt(prefix + KEY_MAX_TOKENS, c.maxTokens)
+            .putString(prefix + KEY_API_KEY_ENC, encryptedKey)
+
     companion object {
         const val PREFS_NAME = "ai_settings"
         internal const val KEY_BASE_URL = "base_url"
         internal const val KEY_MODEL = "model"
         internal const val KEY_MAX_TOKENS = "max_tokens"
         internal const val KEY_API_KEY_ENC = "api_key_enc"
+        internal const val KEY_PROFILES = "profiles"
+        internal const val KEY_ACTIVE = "active_profile"
+
+        private fun prefix(name: String) = "profile:$name:"
+
+        /** A profile name: one line, trimmed, at most 40 characters; null if empty. */
+        internal fun cleanName(name: String): String? =
+            name.replace('\n', ' ').trim().take(40).takeIf { it.isNotEmpty() }
     }
 }

@@ -1,5 +1,6 @@
 package dev.flecart.reading.ui.testing
 
+import dev.flecart.reading.data.repo.AiProfiles
 import dev.flecart.reading.data.repo.*
 import dev.flecart.reading.model.*
 import kotlinx.coroutines.flow.Flow
@@ -146,9 +147,33 @@ class FakeAppGraph : AppGraph {
         }
     }
 
+    /** Saved AI profiles: name to config, in saved order; [aiProfiles] mirrors names and the active one. */
+    val profileConfigs = linkedMapOf<String, AiConfig>()
+    val aiProfiles = MutableStateFlow(AiProfiles())
+
     override val aiSettings = object : AiSettingsRepository {
         override fun config(): Flow<AiConfig?> = aiConfig
-        override suspend fun save(config: AiConfig) { aiConfig.value = config }
+        override suspend fun save(config: AiConfig) {
+            aiConfig.value = config
+            aiProfiles.value.active?.let { profileConfigs[it] = config }
+        }
+        override fun profiles(): Flow<AiProfiles> = aiProfiles
+        override suspend fun saveProfile(name: String, config: AiConfig) {
+            profileConfigs.remove(name)
+            profileConfigs[name] = config
+            aiConfig.value = config
+            aiProfiles.value = AiProfiles(profileConfigs.keys.toList(), name)
+        }
+        override suspend fun activate(name: String) {
+            val c = profileConfigs[name] ?: return
+            aiConfig.value = c
+            aiProfiles.value = aiProfiles.value.copy(active = name)
+        }
+        override suspend fun deleteProfile(name: String) {
+            profileConfigs.remove(name)
+            val active = aiProfiles.value.active.takeIf { it != name }
+            aiProfiles.value = AiProfiles(profileConfigs.keys.toList(), active)
+        }
     }
 
     override val ai = object : AiGateway {

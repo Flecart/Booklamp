@@ -1,5 +1,6 @@
 package dev.flecart.reading.data
 
+import dev.flecart.reading.data.repo.AiProfiles
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.flecart.reading.data.db.AppDatabase
@@ -68,6 +69,39 @@ class SettingsTutorGatewayTest {
         assertEquals(cfg, repo.config().first())
         val stored = prefs.all.values.joinToString()
         assertFalse("API key must not be stored in plain text", stored.contains("secret-key"))
+    }
+
+    @Test fun profilesSaveSwitchAndDelete() = runTest {
+        val repo = AiSettingsRepositoryImpl(prefs, cipher)
+        val axon = AiConfig(baseUrl = "https://axon.home.arpa/anthropic", apiKey = "axon-key", model = "claude-a", maxTokens = 1024)
+        val public = AiConfig(baseUrl = "https://api.anthropic.com", apiKey = "public-key", model = "claude-b", maxTokens = 2048)
+        assertEquals(AiProfiles(), repo.profiles().first())
+
+        repo.saveProfile("AxonHub", axon)
+        repo.saveProfile(" Anthropic API ", public)
+        assertEquals(AiProfiles(listOf("AxonHub", "Anthropic API"), "Anthropic API"), repo.profiles().first())
+        assertEquals(public, repo.config().first())
+
+        repo.activate("AxonHub")
+        assertEquals(axon, repo.config().first())
+        assertEquals("AxonHub", repo.profiles().first().active)
+
+        // Save edits the active profile too.
+        val edited = axon.copy(model = "claude-c")
+        repo.save(edited)
+        repo.activate("Anthropic API")
+        repo.activate("AxonHub")
+        assertEquals(edited, repo.config().first())
+
+        // Unknown names are ignored; deleting the active one keeps the current config.
+        repo.activate("nope")
+        assertEquals(edited, repo.config().first())
+        repo.deleteProfile("AxonHub")
+        assertEquals(AiProfiles(listOf("Anthropic API"), null), repo.profiles().first())
+        assertEquals(edited, repo.config().first())
+
+        val stored = prefs.all.values.joinToString()
+        assertFalse(stored.contains("public-key") || stored.contains("axon-key"))
     }
 
     @Test fun tutorSkillMapDefaultsSaveAndSessions() = runTest {

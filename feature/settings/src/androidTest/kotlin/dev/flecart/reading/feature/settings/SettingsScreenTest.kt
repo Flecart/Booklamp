@@ -100,6 +100,33 @@ class SettingsScreenTest {
         return m.invoke(fake.ai) as AiConfig?
     }
 
+    @Test fun profilesSaveAndSwitch() {
+        setScreen()
+        // First profile: AxonHub with its key.
+        rule.onNodeWithTag(Tags.API_KEY).performTextInput("axon-key")
+        rule.onNodeWithTag(Tags.SAVE_PROFILE).performScrollTo().performClick()
+        rule.onNodeWithTag(Tags.PROFILE_NAME).assertTextContains("AxonHub")
+        rule.onNodeWithTag(Tags.PROFILE_NAME_OK).performClick()
+        rule.waitUntil(5_000) { fake.aiProfiles.value.active == "AxonHub" }
+
+        // Second profile: the public API, named in the dialog.
+        rule.onNodeWithTag(Tags.ANTHROPIC_URL).performScrollTo().performClick()
+        rule.onNodeWithTag(Tags.API_KEY).performTextInput("public-key")
+        rule.onNodeWithTag(Tags.SAVE_PROFILE).performScrollTo().performClick()
+        rule.onNodeWithTag(Tags.PROFILE_NAME).performTextClearance()
+        rule.onNodeWithTag(Tags.PROFILE_NAME).performTextInput("Public")
+        rule.onNodeWithTag(Tags.PROFILE_NAME_OK).performClick()
+        rule.waitUntil(5_000) { fake.aiProfiles.value.active == "Public" }
+        assertEquals("https://api.anthropic.com", fake.aiConfig.value?.baseUrl)
+        assertEquals("public-key", fake.aiConfig.value?.apiKey)
+
+        // Tapping the first chip switches back and refills the form.
+        rule.onNodeWithTag(Tags.profile("AxonHub")).performScrollTo().performClick()
+        rule.waitUntil(5_000) { fake.aiConfig.value?.apiKey == "axon-key" }
+        rule.onNodeWithTag(Tags.BASE_URL).assertTextContains(DEFAULT_BASE_URL)
+        assertEquals(listOf("AxonHub", "Public"), fake.aiProfiles.value.names)
+    }
+
     @Test fun savePersistsConfig() {
         setScreen()
         rule.onNodeWithTag(Tags.BASE_URL).performTextClearance()
