@@ -95,6 +95,7 @@ import kotlinx.coroutines.flow.onEach
 
 internal object ReaderTags {
     const val LIST = "reader_list"
+    const val PLECO = "reader_pleco"
     const val LOADING = "reader_loading"
     const val ERROR = "reader_error"
     const val TITLE = "reader_title"

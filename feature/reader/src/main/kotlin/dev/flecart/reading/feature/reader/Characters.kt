@@ -125,7 +125,7 @@ internal fun CharactersSheet(graph: AppGraph, bookId: Long, chapterIndex: Int?, 
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
                     )
                 }
-                items(section, key = { it.text }) { TermRow(it) }
+                items(section, key = { it.text }) { TermRow(it, onDismiss) }
             }
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp)) {
@@ -137,7 +137,7 @@ internal fun CharactersSheet(graph: AppGraph, bookId: Long, chapterIndex: Int?, 
 }
 
 @Composable
-private fun TermRow(term: BookTerm) {
+private fun TermRow(term: BookTerm, onDismiss: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp).testTag(ReaderTags.term(term.text)),
         verticalAlignment = Alignment.CenterVertically,
@@ -148,6 +148,7 @@ private fun TermRow(term: BookTerm) {
             term.pinyin?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Brand.Seal) }
             term.gloss?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
+        PlecoButton(term.text, before = onDismiss)
     }
 }
 

@@ -124,6 +124,7 @@ internal fun WordSheet(
                 IconButton(onClick = { speech.speak(selection.word) }, modifier = Modifier.testTag(ReaderTags.WORD_SPEAK)) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = "Play audio 发音")
                 }
+                PlecoButton(selection.word, before = onDismiss)
                 Spacer(Modifier.weight(1f))
                 term?.let {
                     SuggestionChip(onClick = {}, label = { Text(termKindLabel(it.kind)) }, modifier = Modifier.testTag(ReaderTags.WORD_TERM_KIND))
