@@ -26,7 +26,7 @@ Learner: HSK 4. Read novels as EPUB, tap words for lookups, mine cards scheduled
 - Kotlin, JVM target 17, minSdk 26, compileSdk 35. Package `dev.flecart.reading.<module>`.
 - Tests: JUnit4. Pure JVM modules need real unit tests. Features need Compose UI tests in `androidTest`.
 - UI strings: English, with Chinese where natural. The learner's level is HSK 4.
-- Brand: **书灯 Shudeng / Booklamp**. Palette: ink #1B2A41, paper #F4EBD9, flame #F2A541, seal red #C0392B (used for unknown-word highlights).
+- Brand: **书灯 Shudeng / Booklamp**. Palette "jade & ink": ink #1F2328, paper #FAFAF7, jade accent #2E7D6B (`Brand.Flame`, name kept), red #D64545 for unknown words, amber #E0A526 for learning words.
 
 ## Feature UI pattern (Wave 2+)
 - Get repositories with `LocalAppGraph.current`. Never cast the Application.

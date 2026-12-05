@@ -7,48 +7,51 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-/** 书灯 Shudeng brand palette (CONTRACT: use these, don't invent colors per feature). */
+/**
+ * 书灯 Shudeng brand palette, "jade & ink" (CONTRACT: use these, don't invent colors per feature).
+ * The names predate the palette: [Flame] is the jade accent, [FlameCore] its light tint.
+ */
 object Brand {
-    val Ink = Color(0xFF1B2A41)
-    val Paper = Color(0xFFF4EBD9)
-    val Flame = Color(0xFFF2A541)
-    val FlameCore = Color(0xFFFFE3A3)
-    val Seal = Color(0xFFC0392B)
+    val Ink = Color(0xFF1F2328)
+    val Paper = Color(0xFFFAFAF7)
+    val Flame = Color(0xFF2E7D6B)
+    val FlameCore = Color(0xFFD3EBE3)
+    val Seal = Color(0xFFD64545)
 
     /** Word-status tints for the reader (background behind the word). */
-    val WordNew = Color(0x33C0392B)       // seal red, light: unknown word
-    val WordLearning = Color(0x40F2A541)  // flame, light: in SRS
+    val WordNew = Color(0x2ED64545)       // red, light: unknown word
+    val WordLearning = Color(0x40E0A526)  // amber, light: in SRS
     val WordKnown = Color.Transparent
 }
 
 private val Light = lightColorScheme(
-    primary = Brand.Ink, onPrimary = Brand.Paper,
-    primaryContainer = Color(0xFFDCE3EE), onPrimaryContainer = Brand.Ink,
-    secondary = Brand.Flame, onSecondary = Brand.Ink,
-    secondaryContainer = Brand.FlameCore, onSecondaryContainer = Brand.Ink,
-    tertiaryContainer = Color(0xFFF6D5D1), onTertiaryContainer = Color(0xFF5C1A12),
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF8F2E6),
-    surfaceContainer = Color(0xFFF4EBD9), surfaceContainerHigh = Color(0xFFEFE4CF),
-    surfaceContainerHighest = Color(0xFFE9DDC5), outline = Color(0xFF8A8172), outlineVariant = Color(0xFFD9CEB9),
+    primary = Brand.Flame, onPrimary = Color.White,
+    primaryContainer = Brand.FlameCore, onPrimaryContainer = Color(0xFF0E3B31),
+    secondary = Color(0xFF4A5560), onSecondary = Color.White,
+    secondaryContainer = Brand.FlameCore, onSecondaryContainer = Color(0xFF0E3B31),
     tertiary = Brand.Seal, onTertiary = Color.White,
-    background = Color(0xFFFBF7EF), onBackground = Brand.Ink,
-    surface = Color(0xFFFBF7EF), onSurface = Brand.Ink,
-    surfaceVariant = Brand.Paper, onSurfaceVariant = Color(0xFF3A475C),
+    tertiaryContainer = Color(0xFFF8DADA), onTertiaryContainer = Color(0xFF5A1414),
+    background = Brand.Paper, onBackground = Brand.Ink,
+    surface = Brand.Paper, onSurface = Brand.Ink,
+    surfaceVariant = Color(0xFFEEF1EF), onSurfaceVariant = Color(0xFF4A5560),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF4F6F4),
+    surfaceContainer = Color(0xFFEFF2F0), surfaceContainerHigh = Color(0xFFE9EDEA),
+    surfaceContainerHighest = Color(0xFFE2E7E4), outline = Color(0xFF7D8781), outlineVariant = Color(0xFFD5DCD8),
     error = Brand.Seal,
 )
 private val Dark = darkColorScheme(
-    primary = Brand.Flame, onPrimary = Brand.Ink,
-    primaryContainer = Color(0xFF3A4B66), onPrimaryContainer = Brand.Paper,
-    secondary = Brand.FlameCore, onSecondary = Brand.Ink,
-    secondaryContainer = Color(0xFF5A4520), onSecondaryContainer = Brand.FlameCore,
-    tertiaryContainer = Color(0xFF5C1A12), onTertiaryContainer = Color(0xFFF6D5D1),
-    surfaceContainerLowest = Color(0xFF0B121C), surfaceContainerLow = Color(0xFF162131),
-    surfaceContainer = Color(0xFF1B2A41), surfaceContainerHigh = Color(0xFF22324B),
-    surfaceContainerHighest = Color(0xFF2A3B56), outline = Color(0xFF8C97A8), outlineVariant = Color(0xFF3A475C),
-    tertiary = Color(0xFFE57366), onTertiary = Brand.Ink,
-    background = Color(0xFF111A28), onBackground = Brand.Paper,
-    surface = Color(0xFF111A28), onSurface = Brand.Paper,
-    surfaceVariant = Brand.Ink, onSurfaceVariant = Color(0xFFD6CCB8),
+    primary = Color(0xFF7CC4B0), onPrimary = Color(0xFF00382D),
+    primaryContainer = Color(0xFF1D5246), onPrimaryContainer = Brand.FlameCore,
+    secondary = Color(0xFFB8C2BD), onSecondary = Color(0xFF232A27),
+    secondaryContainer = Color(0xFF1D5246), onSecondaryContainer = Brand.FlameCore,
+    tertiary = Color(0xFFF08A8A), onTertiary = Color(0xFF4A0E0E),
+    tertiaryContainer = Color(0xFF5A1414), onTertiaryContainer = Color(0xFFF8DADA),
+    background = Color(0xFF121614), onBackground = Color(0xFFE4E8E6),
+    surface = Color(0xFF121614), onSurface = Color(0xFFE4E8E6),
+    surfaceVariant = Color(0xFF242B28), onSurfaceVariant = Color(0xFFBFC8C3),
+    surfaceContainerLowest = Color(0xFF0C0F0E), surfaceContainerLow = Color(0xFF1A1F1D),
+    surfaceContainer = Color(0xFF1E2421), surfaceContainerHigh = Color(0xFF252C29),
+    surfaceContainerHighest = Color(0xFF2E3532), outline = Color(0xFF89938E), outlineVariant = Color(0xFF3B4440),
 )
 
 @Composable

@@ -1,7 +1,8 @@
 <resources>
-    <color name="brand_ink">#1B2A41</color>
-    <color name="brand_paper">#F4EBD9</color>
-    <color name="brand_flame">#F2A541</color>
-    <color name="brand_flame_core">#FFE3A3</color>
-    <color name="brand_seal">#C0392B</color>
+    <color name="brand_ink">#1F2328</color>
+    <color name="brand_paper">#FAFAF7</color>
+    <!-- Launcher icon only: the lamp keeps a warm flame; the app accent is jade. -->
+    <color name="brand_flame">#E0A526</color>
+    <color name="brand_flame_core">#F7DD8C</color>
+    <color name="brand_seal">#D64545</color>
 </resources>

@@ -442,7 +442,7 @@ private fun RatingRow(preview: Map<Rating, SrsState>?, at: Long, busy: Boolean, 
                 Rating.AGAIN -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.onTertiary
                 Rating.HARD -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurface
                 Rating.GOOD -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
-                Rating.EASY -> Brand.Flame to Brand.Ink
+                Rating.EASY -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
             }
             val interval = preview?.get(r)?.let { formatInterval(it.dueMillis - at) } ?: ""
             Button(

@@ -1,5 +1,6 @@
 package dev.flecart.reading.feature.stats
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -365,7 +366,7 @@ private fun PreLearnRow(bookId: Long, chapterIndex: Int, w: PreLearnWord, status
         } else {
             FilledTonalButton(
                 onClick = { onAdd(bookId, chapterIndex, w) },
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Brand.Flame, contentColor = Brand.Ink),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Brand.Flame, contentColor = Color.White),
                 modifier = Modifier.testTag("add_${bookId}_${w.word}")) {
                 Text("Add to review")
             }
