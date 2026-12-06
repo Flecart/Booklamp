@@ -1,5 +1,9 @@
 package dev.flecart.reading.feature.reader
 
+import android.content.Context
+import dev.flecart.reading.ui.ReaderPrefs
+import java.io.File
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -17,6 +21,14 @@ import dev.flecart.reading.ui.ShudengTheme
 import org.junit.Assert.assertTrue
 
 /* Helpers shared by the reader's Compose UI tests. */
+
+/** Clears what the reader keeps between runs: settings, sentence marks and saved AI chats. */
+internal fun resetReaderState(context: Context) {
+    ReaderPrefs.prefs(context).edit().clear().commit()
+    context.getSharedPreferences("reader_marks", Context.MODE_PRIVATE).edit().clear().commit()
+    File(context.filesDir, "explain").deleteRecursively()
+    File(context.cacheDir, "explain").deleteRecursively()
+}
 
 internal fun ComposeContentTestRule.setReader(
     graph: AppGraph,

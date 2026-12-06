@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -82,6 +85,7 @@ import dev.flecart.reading.text.PreReading
 import dev.flecart.reading.ui.ReaderPrefs
 import dev.flecart.reading.ui.rememberSpeech
 import kotlinx.coroutines.Dispatchers
+import java.io.File
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -103,7 +107,6 @@ internal object ReaderTags {
     const val NEXT = "reader_next"
     const val CHAPTERS = "reader_chapters"
     const val PINYIN = "reader_pinyin_toggle"
-    const val FONT = "reader_font"
     const val FONT_SMALLER = "reader_font_smaller"
     const val FONT_LARGER = "reader_font_larger"
     const val CHAPTER_END = "chapter_end"
@@ -135,6 +138,7 @@ internal object ReaderTags {
     const val EXPLAIN_INPUT = "explain_input"
     const val EXPLAIN_SEND = "explain_send"
     const val MORE = "reader_more"
+    const val PAST_CHATS = "word_past_chats"
     const val MENU_CHARACTERS = "reader_menu_characters"
     const val MENU_CHAPTER_TALK = "reader_menu_chapter_talk"
     const val CHARACTERS_SHEET = "characters_sheet"
@@ -146,6 +150,7 @@ internal object ReaderTags {
     fun paragraph(i: Int) = "paragraph_$i"
     fun chapterItem(i: Int) = "chapter_item_$i"
     fun explainChip(i: Int) = "explain_chip_$i"
+    fun pastChat(i: Int) = "past_chat_$i"
     fun term(text: String) = "term_$text"
 }
 
@@ -169,13 +174,14 @@ internal data class WordSelection(
 
 /**
  * A sentence to explain: [words] are its word tokens; [question], if set, is sent as the first message
- * right away (instead of waiting for the "Explain" button).
+ * right away (instead of waiting for the "Explain" button). [word] is the word the question is about, if any.
  */
 internal data class SentenceSelection(
     val sentence: String,
     val paragraph: String,
     val words: List<String>,
     val question: String? = null,
+    val word: String? = null,
 )
 
 /** The word tokens of [tokens] inside the char range [span]. */
@@ -222,6 +228,9 @@ internal fun ReaderContent(
     var sentenceSel by remember { mutableStateOf<SentenceSelection?>(null) }
     val speech = rememberSpeech()
     val open = model.open
+    val chats = remember(context) { ExplainCache(File(context.filesDir, "explain"), legacy = File(context.cacheDir, "explain")) }
+    var askMark by remember(bookId) { mutableStateOf<AskMark?>(null) }
+    LaunchedEffect(bookId) { askMark = withContext(Dispatchers.IO) { runCatching { AskMark.read(context, bookId) }.getOrNull() } }
 
     if (showPinyin && open != null) {
         LaunchedEffect(open.chapter, statuses) { model.ensurePinyin(open.chapter, statuses) }
@@ -257,6 +266,7 @@ internal fun ReaderContent(
                         statuses = statuses,
                         fontSize = fontSize.sp,
                         showPinyin = showPinyin,
+                        askMark = askMark,
                         onWordTap = { para, token ->
                             val text = open.chapter.paragraphs[para]
                             val span = sentenceSpanAt(text, token.start)
@@ -270,6 +280,9 @@ internal fun ReaderContent(
                         onWordLongPress = { para, token ->
                             val text = open.chapter.paragraphs[para]
                             val span = sentenceSpanAt(text, token.start)
+                            val mark = AskMark(open.chapter.index, para, span.first, span.last + 1)
+                            askMark = mark
+                            graph.appScope.launch(Dispatchers.IO) { runCatching { AskMark.write(context, bookId, mark) } }
                             sentenceSel = SentenceSelection(
                                 text.substring(span.first, span.last + 1), text, wordsIn(open.chapter.tokens[para], span),
                             )
@@ -320,9 +333,11 @@ internal fun ReaderContent(
             status = statuses[sel.word] ?: WordStatus.NEW,
             speech = speech,
             write = model::write,
+            chats = chats,
+            onOpenChat = { wordSel = null; sentenceSel = it },
             onAskAi = {
                 wordSel = null
-                sentenceSel = SentenceSelection(sel.sentence, sel.paragraph, sel.sentenceWords, question = askAboutWord(sel.word))
+                sentenceSel = SentenceSelection(sel.sentence, sel.paragraph, sel.sentenceWords, question = askAboutWord(sel.word), word = sel.word)
             },
             onDismiss = { wordSel = null },
         )
@@ -330,7 +345,7 @@ internal fun ReaderContent(
     val sel = sentenceSel
     val lexicon = model.lexicon
     if (sel != null && lexicon != null) {
-        key(sel) { SentenceSheet(graph = graph, selection = sel, lexicon = lexicon, onDismiss = { sentenceSel = null }) }
+        key(sel) { SentenceSheet(graph = graph, selection = sel, lexicon = lexicon, chats = chats, onOpenChat = { sentenceSel = it }, onDismiss = { sentenceSel = null }) }
     }
 }
 
@@ -352,31 +367,38 @@ private fun ReaderTopBar(
     /** null until a chapter is open. */
     onChapterTalk: (() -> Unit)?,
 ) {
-    var fontMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
+    // Compact: four 40dp actions, so a narrow phone (e.g. 384dp wide) still shows most of the title.
+    val action = Modifier.size(40.dp)
     TopAppBar(
         windowInsets = WindowInsets(0),
+        expandedHeight = 52.dp,
         navigationIcon = {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            IconButton(onClick = onBack, modifier = action) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
         },
         title = {
-            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag(ReaderTags.TITLE))
+            // Tapping the title opens the chapter list.
+            Row(
+                Modifier.clickable(onClick = onChapters).testTag(ReaderTags.CHAPTERS)
+                    .semantics { contentDescription = "Chapters 目录" },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).testTag(ReaderTags.TITLE))
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         },
         actions = {
-            IconButton(onClick = onPrevious, enabled = hasPrevious, modifier = Modifier.testTag(ReaderTags.PREV)) {
+            IconButton(onClick = onPrevious, enabled = hasPrevious, modifier = action.testTag(ReaderTags.PREV)) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous chapter")
             }
-            IconButton(onClick = onChapters, modifier = Modifier.testTag(ReaderTags.CHAPTERS)) {
-                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Chapters 目录")
-            }
-            IconButton(onClick = onNext, enabled = hasNext, modifier = Modifier.testTag(ReaderTags.NEXT)) {
+            IconButton(onClick = onNext, enabled = hasNext, modifier = action.testTag(ReaderTags.NEXT)) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next chapter")
             }
             IconToggleButton(
                 checked = showPinyin,
                 onCheckedChange = onPinyin,
-                modifier = Modifier.testTag(ReaderTags.PINYIN).semantics {
+                modifier = action.testTag(ReaderTags.PINYIN).semantics {
                     contentDescription = if (showPinyin) "Hide pinyin 隐藏拼音" else "Show pinyin over new words 显示拼音"
                 },
             ) {
@@ -388,34 +410,26 @@ private fun ReaderTopBar(
                 )
             }
             Box {
-                IconButton(
-                    onClick = { fontMenu = true },
-                    modifier = Modifier.testTag(ReaderTags.FONT).semantics { contentDescription = "Text size 字号" },
-                ) {
-                    Text("Aa", fontSize = 16.sp)
+                IconButton(onClick = { moreMenu = true }, modifier = action.testTag(ReaderTags.MORE)) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More 更多")
                 }
-                DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false }) {
+                DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                    // The size items keep the menu open, so the size can be changed in several steps.
                     DropdownMenuItem(
-                        text = { Text("Larger  A+") },
+                        text = { Text("Larger text  A+") },
                         enabled = fontSize < MAX_FONT,
                         onClick = { onFontSize(fontSize + 2f) },
                         modifier = Modifier.testTag(ReaderTags.FONT_LARGER),
                     )
                     DropdownMenuItem(
-                        text = { Text("Smaller  A−") },
+                        text = { Text("Smaller text  A−") },
                         enabled = fontSize > MIN_FONT,
                         onClick = { onFontSize(fontSize - 2f) },
                         modifier = Modifier.testTag(ReaderTags.FONT_SMALLER),
                     )
                     DropdownMenuItem(text = { Text("Size ${fontSize.toInt()} sp", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         enabled = false, onClick = {})
-                }
-            }
-            Box {
-                IconButton(onClick = { moreMenu = true }, modifier = Modifier.testTag(ReaderTags.MORE)) {
-                    Icon(Icons.Filled.MoreVert, contentDescription = "More 更多")
-                }
-                DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                    HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Characters 人物") },
                         onClick = { moreMenu = false; onCharacters() },
@@ -441,6 +455,8 @@ private fun ChapterPage(
     statuses: Map<String, WordStatus>,
     fontSize: TextUnit,
     showPinyin: Boolean,
+    /** The latest long-pressed sentence of the book; marked if it is in this chapter. */
+    askMark: AskMark?,
     onWordTap: (paragraph: Int, token: Token) -> Unit,
     onWordLongPress: (paragraph: Int, token: Token) -> Unit,
     onChapterTalk: () -> Unit,
@@ -488,7 +504,7 @@ private fun ChapterPage(
             Column {
                 Text(
                     chapter.title,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
                 )
                 if (preWords.isNotEmpty()) {
@@ -503,15 +519,16 @@ private fun ChapterPage(
         }
         itemsIndexed(chapter.paragraphs, key = { i, _ -> i }, contentType = { _, _ -> if (showPinyin) "pinyin" else "text" }) { i, text ->
             val tokens = chapter.tokens[i]
+            val marked = askMark?.takeIf { it.chapter == chapter.index && it.paragraph == i }?.let { it.start until it.end }
             if (showPinyin) {
                 PinyinParagraph(
                     index = i, tokens = tokens, statuses = statuses, lexicon = lexicon, pinyin = model.pinyin,
-                    fontSize = fontSize, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
+                    fontSize = fontSize, marked = marked, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             } else {
                 ParagraphText(
                     index = i, text = text, tokens = tokens, statuses = statuses, lexicon = lexicon,
-                    fontSize = fontSize, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
+                    fontSize = fontSize, marked = marked, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             }
         }

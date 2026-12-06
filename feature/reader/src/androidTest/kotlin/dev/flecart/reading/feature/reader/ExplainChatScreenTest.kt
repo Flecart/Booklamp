@@ -37,6 +37,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
+import java.io.File
+import androidx.compose.ui.semantics.getOrNull
 import java.util.concurrent.TimeUnit
 
 /** The explain-sentence chat: streaming, follow-ups, the level-aware prompt, and "Ask AI" from the word sheet. */
@@ -50,7 +52,7 @@ class ExplainChatScreenTest {
     private var sent: List<ChatMessage> = emptyList()
 
     @Before fun resetPrefs() {
-        ReaderPrefs.prefs(InstrumentationRegistry.getInstrumentation().targetContext).edit().clear().commit()
+        resetReaderState(InstrumentationRegistry.getInstrumentation().targetContext)
     }
 
     private fun open(graph: AppGraph = fake): Long {
@@ -198,5 +200,41 @@ class ExplainChatScreenTest {
         assertTrue(rule.onAllNodesWithTag(ReaderTags.EXPLAIN).fetchSemanticsNodes().isEmpty())
         rule.onNode(hasText(askAboutWord("竟然")) and hasAnyAncestor(hasTestTag(ReaderTags.SENTENCE_SHEET))).assertExists()
         assertTrue(system.contains(sentence))
+    }
+
+    private val paragraph = sentence + "真的！"
+    private val words = listOf("我们", "今天", "没想到", "越之恒", "竟然", "在", "这里")
+    private val chats get() = ExplainCache(File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "explain"))
+
+    private fun saved(question: String?, word: String?, reply: String) = chats.put(
+        SentenceSelection(sentence, paragraph, words, question, word),
+        listOf(ChatMessage(ChatRole.USER, question ?: EXPLAIN_START), ChatMessage(ChatRole.ASSISTANT, reply)),
+    )
+
+    @Test fun pastChatsAreListedForTheWordAndReopenWithoutTheAi() {
+        replyByTurn()
+        saved(null, null, "整句旧解释")
+        saved(askAboutWord("竟然"), "竟然", "竟然旧回答")
+        open()
+        rule.touchWord(0, "竟然")
+        rule.waitForTag(ReaderTags.PAST_CHATS)
+        // The chat about this word in this sentence is the Ask AI button; the sentence explanation is listed.
+        rule.onNodeWithText("Open past chat 查看记录").assertExists()
+        rule.onNodeWithTag(ReaderTags.pastChat(0)).performClick()
+        waitForText("整句旧解释")
+        // The sentence's other chat is offered, and opens in place (once the word sheet has gone).
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag(ReaderTags.pastChat(0)).fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithTag(ReaderTags.pastChat(0)).performClick()
+        waitForText("竟然旧回答")
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun longPressMarksTheSentenceInTheMargin() {
+        open()
+        rule.touchWord(0, "竟然", long = true)
+        rule.waitForTag(ReaderTags.EXPLAIN)
+        rule.waitUntil(5_000) {
+            rule.onNodeWithTag(ReaderTags.paragraph(0)).fetchSemanticsNode().config.getOrNull(AskMarkKey) == "0-${sentence.length}"
+        }
     }
 }

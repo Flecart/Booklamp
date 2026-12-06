@@ -2,8 +2,9 @@ package dev.flecart.reading.feature.reader
 
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
-import java.io.File
-import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -94,6 +95,9 @@ internal fun WordSheet(
     status: WordStatus,
     speech: Speech,
     write: (suspend () -> Unit) -> Unit,
+    /** Saved AI chats: the ones about this word (or its sentences) are listed under the actions. */
+    chats: ExplainCache,
+    onOpenChat: (SentenceSelection) -> Unit,
     onAskAi: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -105,6 +109,13 @@ internal fun WordSheet(
     LaunchedEffect(selection) {
         if (!isName) runCatching { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
     }
+    // Chats about the word first, then explanations of sentences containing it; newest first within each.
+    val past by produceState<List<PastChat>>(emptyList(), selection) {
+        value = withContext(Dispatchers.IO) { runCatching { chats.all() }.getOrDefault(emptyList()) }
+            .filter { it.mentions(selection.word) }
+            .sortedBy { it.word != selection.word }
+    }
+    val askedHere = past.any { it.word == selection.word && it.selection.sentence == selection.sentence }
     // Writes go to the app scope (via [write]) so they finish even if the reader closes right after.
     fun act(block: suspend () -> Unit) {
         onDismiss()
@@ -204,7 +215,12 @@ internal fun WordSheet(
                 Spacer(Modifier.height(8.dp))
             }
             FilledTonalButton(onClick = onAskAi, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ASK_AI)) {
-                Text("Ask AI 问AI")
+                Text(if (askedHere) "Open past chat 查看记录" else "Ask AI 问AI")
+            }
+            val others = past.filterNot { it.word == selection.word && it.selection.sentence == selection.sentence }
+            if (others.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                PastChatList(others, highlight = selection.word, onOpen = onOpenChat)
             }
         }
     }
@@ -235,22 +251,31 @@ private fun statusLabel(s: WordStatus) = when (s) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, lexicon: BookLexicon, onDismiss: () -> Unit) {
+internal fun SentenceSheet(
+    graph: AppGraph,
+    selection: SentenceSelection,
+    lexicon: BookLexicon,
+    /** Saved chats: this one is reopened from it, and the other chats about the sentence are offered. */
+    chats: ExplainCache,
+    onOpenChat: (SentenceSelection) -> Unit,
+    onDismiss: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     val chat = remember {
-        val first = selection.question ?: EXPLAIN_START
-        val cache = ExplainCache(File(context.cacheDir, "explain"))
         ExplainChat(
-            graph, scope, first,
-            saved = cache.get(selection.sentence, first),
-            onReply = { transcript -> graph.appScope.launch(Dispatchers.IO) { cache.put(selection.sentence, first, transcript) } },
+            graph, scope, selection.question ?: EXPLAIN_START,
+            saved = chats.get(selection),
+            onReply = { transcript -> graph.appScope.launch(Dispatchers.IO) { chats.put(selection, transcript) } },
         ) {
             val words = sentenceWords(selection.words, graph.words.statuses().first(), lexicon)
             TutorProtocol.explainChatSystem(selection.sentence, selection.paragraph, words.new, words.learning, words.names)
         }
     }
     LaunchedEffect(chat) { if (selection.question != null) chat.start() }
+    val others by produceState<List<PastChat>>(emptyList(), selection) {
+        value = withContext(Dispatchers.IO) { runCatching { chats.all() }.getOrDefault(emptyList()) }
+            .filter { it.selection.sentence == selection.sentence && it.selection.question != selection.question }
+    }
     val ui by chat.ui.collectAsState()
     val scroll = rememberScrollState()
     // Keep the newest text in view as replies stream in, unless the learner has scrolled up to reread.
@@ -276,6 +301,23 @@ internal fun SentenceSheet(graph: AppGraph, selection: SentenceSelection, lexico
                 Text("Sentence 句子", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
                 Text(selection.sentence, style = MaterialTheme.typography.titleLarge.copy(lineHeight = 34.sp))
+                if (others.isNotEmpty()) {
+                    // Other chats about this sentence: the whole-sentence explanation, or questions about its words.
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Also asked 也问过", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        others.forEachIndexed { i, c ->
+                            SuggestionChip(
+                                onClick = { onOpenChat(c.selection) },
+                                label = { Text(c.word?.let { "「$it」" } ?: "Whole sentence 整句") },
+                                modifier = Modifier.testTag(ReaderTags.pastChat(i)),
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
                 if (!ui.started) {
                     Button(onClick = chat::start, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.EXPLAIN)) {
@@ -324,6 +366,43 @@ private fun Thinking() {
         CircularProgressIndicator(Modifier.size(24.dp))
         Spacer(Modifier.width(12.dp))
         Text("老师在想… Asking the tutor", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Saved chats in other sentences: what was asked, and the sentence with [highlight] marked. Tap to reopen. */
+@Composable
+private fun PastChatList(chats: List<PastChat>, highlight: String, onOpen: (SentenceSelection) -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag(ReaderTags.PAST_CHATS)) {
+        Text("Past chats 记录", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        chats.forEachIndexed { i, c ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpen(c.selection) }
+                    .padding(vertical = 8.dp)
+                    .testTag(ReaderTags.pastChat(i)),
+            ) {
+                Text(
+                    c.word?.let { "About 「$it」" } ?: "Whole sentence 整句",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    buildAnnotatedString {
+                        val s = c.selection.sentence
+                        val at = s.indexOf(highlight)
+                        if (at < 0) append(s) else {
+                            append(s.substring(0, at))
+                            withStyle(SpanStyle(background = Brand.WordLearning)) { append(highlight) }
+                            append(s.substring(at + highlight.length))
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

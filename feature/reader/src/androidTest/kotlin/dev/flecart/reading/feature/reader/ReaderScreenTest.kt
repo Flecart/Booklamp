@@ -53,7 +53,7 @@ class ReaderScreenTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
     /** Reader prefs live in real SharedPreferences: start every test from the defaults. */
-    @Before fun resetPrefs() { ReaderPrefs.prefs(context).edit().clear().commit() }
+    @Before fun resetPrefs() { resetReaderState(context) }
 
     private fun seed(chapters: List<ParsedChapter> = listOf(
         ParsedChapter(0, "第1章 酒楼", listOf(p0, p1)),
@@ -228,7 +228,7 @@ class ReaderScreenTest {
         ReaderPrefs.write(context, ReaderPrefs.Values(fontSp = 26, pinyinUnknown = false))
         open(seed())
         rule.waitUntil(5_000) { layoutOf(0).layoutInput.style.fontSize == 26.sp }
-        rule.onNodeWithContentDescription("Text size 字号").performClick()
+        rule.onNodeWithTag(ReaderTags.MORE).performClick()
         rule.onNodeWithTag(ReaderTags.FONT_LARGER).performClick()
         rule.waitUntil(5_000) { layoutOf(0).layoutInput.style.fontSize == 28.sp }
         rule.waitUntil(5_000) { ReaderPrefs.read(context).fontSp == 28 }

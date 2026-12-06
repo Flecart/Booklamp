@@ -53,6 +53,14 @@ import dev.flecart.reading.ui.Brand
 internal val TintedWordsKey = SemanticsPropertyKey<String>("TintedWords")
 internal var SemanticsPropertyReceiver.tintedWords by TintedWordsKey
 
+/** Test hook: the char range "start-end" of the paragraph's last-asked sentence mark, if it has one. */
+internal val AskMarkKey = SemanticsPropertyKey<String>("AskMark")
+internal var SemanticsPropertyReceiver.askMarked by AskMarkKey
+
+/** The slim bar beside the last sentence sent to the AI ([AskMark]): in the left margin, [MARK_GAP] from the text. */
+private val MARK_GAP = 10.dp
+private val MARK_WIDTH = 3.dp
+
 /** Test hook: comma-separated NEW single characters missing from the dictionary (dotted underline), in order. */
 internal val DottedWordsKey = SemanticsPropertyKey<String>("DottedWords")
 internal var SemanticsPropertyReceiver.dottedWords by DottedWordsKey
@@ -109,6 +117,8 @@ internal fun ParagraphText(
     onTap: (Token) -> Unit,
     onLongPress: (Token) -> Unit,
     modifier: Modifier = Modifier,
+    /** Chars of the last-asked sentence, marked in the margin. */
+    marked: IntRange? = null,
 ) {
     val annotated = remember(text, fontSize) {
         buildAnnotatedString {
@@ -130,6 +140,7 @@ internal fun ParagraphText(
     val tap by rememberUpdatedState(onTap)
     val longPress by rememberUpdatedState(onLongPress)
     val underline = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val markColor = Brand.Flame.copy(alpha = 0.7f)
     Text(
         text = annotated,
         style = readerTextStyle(fontSize, LocalContentColor.current),
@@ -140,6 +151,7 @@ internal fun ParagraphText(
             .semantics {
                 tintedWords = tinted
                 dottedWords = dotted
+                if (marked != null) askMarked = "${marked.first}-${marked.last + 1}"
             }
             .drawWithCache {
                 val l = layout
@@ -151,7 +163,15 @@ internal fun ParagraphText(
                 }
                 val dash = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))
                 val stroke = 1.5.dp.toPx()
+                // The mark spans the sentence's lines, from the top of its first to the bottom of its last.
+                val bar = if (l == null || marked == null || l.layoutInput.text.length != text.length || text.isEmpty()) null else {
+                    val first = l.getLineForOffset(marked.first.coerceIn(0, text.length - 1))
+                    val last = l.getLineForOffset(marked.last.coerceIn(0, text.length - 1))
+                    Rect(-(MARK_GAP + MARK_WIDTH).toPx(), l.getLineTop(first), -MARK_GAP.toPx(), l.getLineBottom(last))
+                }
+                val barRadius = CornerRadius(MARK_WIDTH.toPx() / 2)
                 onDrawBehind {
+                    bar?.let { drawRoundRect(markColor, it.topLeft, it.size, barRadius) }
                     for ((r, mark) in shapes) {
                         when (mark) {
                             Mark.NEW, Mark.LEARNING -> drawRoundRect(
@@ -248,6 +268,8 @@ internal fun PinyinParagraph(
     onTap: (Token) -> Unit,
     onLongPress: (Token) -> Unit,
     modifier: Modifier = Modifier,
+    /** Set if the last-asked sentence is in this paragraph: the whole paragraph is marked in the margin. */
+    marked: IntRange? = null,
 ) {
     val style = readerTextStyle(fontSize, LocalContentColor.current).copy(lineHeight = fontSize * 1.3f, letterSpacing = 0.sp)
     val pinyinStyle = MaterialTheme.typography.labelSmall.copy(
@@ -258,7 +280,16 @@ internal fun PinyinParagraph(
     val underline = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     // A 1dp gap between words so adjacent highlighted words stay separate.
     val wordShape = Modifier.padding(horizontal = 1.dp)
-    FlowRow(modifier.fillMaxWidth().testTag(ReaderTags.paragraph(index)).padding(start = (fontSize.value * 2).dp)) {
+    val markColor = Brand.Flame.copy(alpha = 0.7f)
+    val markModifier = if (marked == null) Modifier else Modifier
+        .semantics { askMarked = "${marked.first}-${marked.last + 1}" }
+        .drawBehind {
+            drawRoundRect(
+                markColor, Offset(-(MARK_GAP + MARK_WIDTH).toPx(), 0f), Size(MARK_WIDTH.toPx(), size.height),
+                CornerRadius(MARK_WIDTH.toPx() / 2),
+            )
+        }
+    FlowRow(modifier.fillMaxWidth().testTag(ReaderTags.paragraph(index)).then(markModifier).padding(start = (fontSize.value * 2).dp)) {
         for (t in tokens) {
             val mark = markFor(t, statuses, lexicon)
             Column(

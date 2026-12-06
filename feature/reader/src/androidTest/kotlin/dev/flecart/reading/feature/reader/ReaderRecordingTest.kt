@@ -36,7 +36,7 @@ class ReaderRecordingTest {
     private val encounters get() = fake.encounters
 
     @Before fun resetPrefs() {
-        ReaderPrefs.prefs(InstrumentationRegistry.getInstrumentation().targetContext).edit().clear().commit()
+        resetReaderState(InstrumentationRegistry.getInstrumentation().targetContext)
     }
 
     @Test fun recordsLookupAndChapterEncounters() {

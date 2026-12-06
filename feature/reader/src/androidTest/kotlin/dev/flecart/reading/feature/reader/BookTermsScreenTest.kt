@@ -44,7 +44,7 @@ class BookTermsScreenTest {
     private var talk: Pair<Long, Int>? = null
 
     @Before fun resetPrefs() {
-        ReaderPrefs.prefs(InstrumentationRegistry.getInstrumentation().targetContext).edit().clear().commit()
+        resetReaderState(InstrumentationRegistry.getInstrumentation().targetContext)
     }
 
     private val aiOk = AiStatus(NetworkHint.OK, vpnActive = true, probe = ProbeResult.Ok)
