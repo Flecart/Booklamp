@@ -53,13 +53,13 @@ class AiStatusBannerTest {
         rule.onNodeWithTag(Tags.BANNER).assertDoesNotExist()
 
         status = s(NetworkHint.VPN_OFF, ProbeResult.Unreachable("timeout")); rule.waitForIdle()
-        assertBanner("AxonHub not reachable – turn on your VPN", vpn = true, retry = true)
+        assertBanner(AiText.VPN_OFF, vpn = true, retry = true)
 
         status = s(NetworkHint.VPN_ON_BUT_UNREACHABLE, ProbeResult.Unreachable("timeout")); rule.waitForIdle()
-        assertBanner("VPN is on but AxonHub is unreachable – check the URL", vpn = false, retry = true)
+        assertBanner(AiText.VPN_UNREACHABLE, vpn = false, retry = true)
 
         status = s(NetworkHint.AUTH_FAILED, ProbeResult.AuthFailed(401)); rule.waitForIdle()
-        assertBanner("AxonHub rejected the API key – check Settings", vpn = false, retry = false)
+        assertBanner(AiText.AUTH_FAILED, vpn = false, retry = false)
 
         status = s(NetworkHint.NOT_CONFIGURED); rule.waitForIdle()
         assertBanner("Set up AI in Settings", vpn = false, retry = false)

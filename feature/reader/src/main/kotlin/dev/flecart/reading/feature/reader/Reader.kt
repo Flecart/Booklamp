@@ -105,7 +105,6 @@ internal object ReaderTags {
     const val TITLE = "reader_title"
     const val PREV = "reader_prev"
     const val NEXT = "reader_next"
-    const val CHAPTERS = "reader_chapters"
     const val PINYIN = "reader_pinyin_toggle"
     const val FONT_SMALLER = "reader_font_smaller"
     const val FONT_LARGER = "reader_font_larger"
@@ -379,12 +378,11 @@ private fun ReaderTopBar(
         title = {
             // Tapping the title opens the chapter list.
             Row(
-                Modifier.clickable(onClick = onChapters).testTag(ReaderTags.CHAPTERS)
-                    .semantics { contentDescription = "Chapters 目录" },
+                Modifier.clickable(onClickLabel = "Chapters 目录", onClick = onChapters).testTag(ReaderTags.TITLE),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).testTag(ReaderTags.TITLE))
+                    modifier = Modifier.weight(1f, fill = false))
                 Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },

@@ -83,6 +83,9 @@ class ReaderScreenTest {
         rule.onNodeWithText(p1).assertExists()
         rule.onNodeWithTag(ReaderTags.TITLE).assertExists()
         assertTrue(rule.onAllNodesWithText("第1章 酒楼").fetchSemanticsNodes().isNotEmpty())
+        // Tapping the title opens the chapter list.
+        rule.onNodeWithTag(ReaderTags.TITLE).performClick()
+        rule.waitForTag(ReaderTags.chapterItem(0))
     }
 
     @Test fun tapWordOpensSheetWithDefinition() {
