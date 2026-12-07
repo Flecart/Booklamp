@@ -47,6 +47,7 @@ internal object AiText {
     const val AUTH_FAILED = "The AI server rejected the API key – check Settings"
     const val NOT_CONFIGURED = "Set up AI in Settings"
     const val OTHER_ERROR = "AI check failed"
+    const val UNREACHABLE = "AI server not reachable"
     const val OPEN_VPN = "Open VPN settings"
     const val RETRY = "Retry"
     const val VPN_ACTIVE = "VPN: active"
@@ -68,6 +69,8 @@ internal object Tags {
     fun profile(name: String) = "settings_ai_profile:$name"
     const val BANNER = "ai_banner"
     const val BANNER_TEXT = "ai_banner_text"
+    const val BANNER_DETAIL = "ai_banner_detail"
+    const val TEST_DETAIL = "settings_test_detail"
     const val BANNER_VPN = "ai_banner_vpn"
     const val BANNER_RETRY = "ai_banner_retry"
     const val BASE_URL = "settings_base_url"
@@ -101,7 +104,7 @@ internal object Tags {
 internal fun probeMessage(probe: ProbeResult?): String = when (probe) {
     null -> "no response"
     ProbeResult.Ok -> "ok"
-    is ProbeResult.Unreachable -> probe.reason.ifBlank { "unreachable" }.take(80)
+    is ProbeResult.Unreachable -> probe.reason.ifBlank { "unreachable" }.take(200)
     is ProbeResult.AuthFailed -> "HTTP ${probe.httpCode}"
     is ProbeResult.BadResponse -> {
         val body = probe.body.replace(Regex("\\s+"), " ").trim()
@@ -115,8 +118,14 @@ internal fun hintMessage(status: AiStatus): String = when (status.hint) {
     NetworkHint.VPN_ON_BUT_UNREACHABLE -> AiText.VPN_UNREACHABLE
     NetworkHint.AUTH_FAILED -> AiText.AUTH_FAILED
     NetworkHint.NOT_CONFIGURED -> AiText.NOT_CONFIGURED
-    NetworkHint.OTHER_ERROR -> "${AiText.OTHER_ERROR}: ${probeMessage(status.probe)}"
+    NetworkHint.OTHER_ERROR ->
+        "${if (status.probe is ProbeResult.Unreachable) AiText.UNREACHABLE else AiText.OTHER_ERROR}: ${probeMessage(status.probe)}"
 }
+
+/** Why the VPN hints were given: the failed check's own reason (DNS, timeout, refused…), else null. */
+internal fun hintDetail(status: AiStatus): String? =
+    (status.probe as? ProbeResult.Unreachable)?.takeIf { status.hint == NetworkHint.VPN_OFF || status.hint == NetworkHint.VPN_ON_BUT_UNREACHABLE }
+        ?.let { probeMessage(it) }
 
 /** Test-connection result text on the Settings screen (differs from the banner for setup-related hints). */
 internal fun settingsHintMessage(status: AiStatus): String = when (status.hint) {
@@ -190,6 +199,14 @@ internal fun AiStatusBannerContent(status: AiStatus?, onRetry: () -> Unit, onOpe
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f).testTag(Tags.BANNER_TEXT),
+                )
+            }
+            hintDetail(status)?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 30.dp, top = 2.dp).testTag(Tags.BANNER_DETAIL),
                 )
             }
             val showVpn = hint == NetworkHint.VPN_OFF

@@ -135,18 +135,23 @@ class SettingsTutorGatewayTest {
         val settings = AiSettingsRepositoryImpl(prefs, cipher)
         var vpn = false
         var backend = FakeBackend(ProbeResult.Ok)
-        val gw = AiGatewayImpl(settings, { vpn }) { backend }
+        var clock = 0L
+        val gw = AiGatewayImpl(settings, { vpn }, { backend }, now = { clock })
 
         assertEquals(NetworkHint.NOT_CONFIGURED, gw.status().hint)
         assertTrue(gw.complete("s", emptyList()).isFailure)
 
-        settings.save(AiConfig("http://h/anthropic", "k"))
+        settings.save(AiConfig("http://h.home.arpa/anthropic", "k"))
         settings.config().filterNotNull().first()
         assertEquals(NetworkHint.OK, gw.status().hint)
         assertEquals("回答", gw.complete("sys", emptyList()).getOrThrow())
         assertEquals("sys", backend.lastSystem)
 
+        // A recent OK is reused for AI actions; Test connection (an explicit config) always checks.
         backend = FakeBackend(ProbeResult.Unreachable("timeout"))
+        assertEquals(NetworkHint.OK, gw.status().hint)
+        assertEquals(NetworkHint.VPN_OFF, gw.status(settings.config().first()).hint)
+        clock += 3 * 60_000L
         assertEquals(NetworkHint.VPN_OFF, gw.status().hint)
         vpn = true
         val s = gw.status()
@@ -154,6 +159,12 @@ class SettingsTutorGatewayTest {
         backend = FakeBackend(ProbeResult.AuthFailed(401))
         assertEquals(NetworkHint.AUTH_FAILED, gw.status().hint)
         backend = FakeBackend(ProbeResult.BadResponse(500, "oops"))
+        assertEquals(NetworkHint.OTHER_ERROR, gw.status().hint)
+        // A public server that cannot be reached is a network problem, not a VPN one.
+        settings.save(AiConfig("https://api.anthropic.com", "k"))
+        settings.config().filterNotNull().first { it.baseUrl.startsWith("https") }
+        backend = FakeBackend(ProbeResult.Unreachable("timeout"))
+        vpn = false
         assertEquals(NetworkHint.OTHER_ERROR, gw.status().hint)
     }
 

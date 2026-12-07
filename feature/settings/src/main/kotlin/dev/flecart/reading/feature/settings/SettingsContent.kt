@@ -386,6 +386,10 @@ private fun AiSection(graph: AppGraph, onOpenVpn: () -> Unit) {
                     Spacer(Modifier.width(10.dp))
                     Text(settingsHintMessage(r), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag(Tags.TEST_RESULT))
                 }
+                hintDetail(r)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 30.dp).testTag(Tags.TEST_DETAIL))
+                }
                 Text(
                     if (r.vpnActive) AiText.VPN_ACTIVE else AiText.VPN_INACTIVE,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

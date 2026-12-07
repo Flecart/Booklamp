@@ -183,9 +183,20 @@ class ClaudeClientTest {
         assertEquals(0, http.dispatcher.runningCallsCount())
     }
 
-    @Test fun probeOk() = runBlocking {
+    @Test fun probeOkFromModelsListWithoutGenerating() = runBlocking {
+        server.enqueue(ok("""{"data":[]}"""))
+        assertEquals(ProbeResult.Ok, client().probe())
+        val r = server.takeRequest()
+        assertEquals("GET", r.method)
+        assertEquals("/anthropic/v1/models?limit=1", r.path)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun probeFallsBackToATinyMessageWithoutModelsEndpoint() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(ok("""{"content":[{"type":"text","text":"p"}]}"""))
         assertEquals(ProbeResult.Ok, client().probe())
+        server.takeRequest()
         val json = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
         assertEquals(1, json["max_tokens"]!!.jsonPrimitive.int)
     }
@@ -193,22 +204,27 @@ class ClaudeClientTest {
     @Test fun probeAuthFailed() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401))
         assertEquals(ProbeResult.AuthFailed(401), client().probe())
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(403))
         assertEquals(ProbeResult.AuthFailed(403), client().probe())
     }
 
     @Test fun probeBadResponse() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(404))
         server.enqueue(MockResponse().setResponseCode(404).setBody("no route"))
         assertEquals(ProbeResult.BadResponse(404, "no route"), client().probe())
     }
 
-    @Test fun probeTimeoutIsUnreachable() = runBlocking {
+    @Test fun probeTimeoutIsUnreachableWithItsReason() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val started = System.nanoTime()
-        val r = client().probe()
+        val r = ClaudeClient(AiConfig(baseUrl = server.url("/anthropic").toString(), apiKey = "secret-key"), probeTimeoutS = 1).probe()
         val elapsedS = (System.nanoTime() - started) / 1e9
         assertTrue(r.toString(), r is ProbeResult.Unreachable)
-        assertTrue("took $elapsedS s", elapsedS < 6)
+        assertTrue("took $elapsedS s", elapsedS < 4)
+        val reason = (r as ProbeResult.Unreachable).reason
+        assertTrue(reason, "timeout" in reason && "/anthropic/v1/models" in reason && "after" in reason)
+        assertFalse(reason, "secret-key" in reason || "limit=1" in reason)
     }
 
     @Test fun probeConnectionRefusedIsUnreachable() = runBlocking {

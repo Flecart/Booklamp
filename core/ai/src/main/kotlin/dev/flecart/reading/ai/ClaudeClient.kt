@@ -38,6 +38,8 @@ import kotlin.coroutines.resumeWithException
 class ClaudeClient(
     private val config: AiConfig,
     private val http: OkHttpClient = OkHttpClient(),
+    /** Seconds the reachability check may take (a phone on mobile data may need several for TLS alone). */
+    private val probeTimeoutS: Long = PROBE_TIMEOUT_S,
 ) {
     suspend fun complete(
         system: String,
@@ -70,30 +72,51 @@ class ClaudeClient(
             }
         }
 
-    /** Cheap reachability/auth check with a ~3 s timeout (tiny max_tokens=1 request). */
+    /**
+     * Reachability/auth check. First `GET {baseUrl}/v1/models?limit=1`: no generation, so it answers as fast
+     * as the network allows and costs no tokens. A proxy without that endpoint (any status but 2xx/401/403)
+     * gets the old check, a max_tokens=1 message. [ProbeResult.Unreachable.reason] says what failed, after
+     * how long and for which URL, so a "not reachable" can be told apart (DNS, timeout, refused…).
+     */
     suspend fun probe(): ProbeResult = withContext(Dispatchers.IO) {
-        val request = try {
-            buildRequest("", listOf(ChatMessage(ChatRole.USER, "ping")), 1)
+        val probeHttp = http.newBuilder()
+            .connectTimeout(probeTimeoutS, TimeUnit.SECONDS)
+            .readTimeout(probeTimeoutS, TimeUnit.SECONDS)
+            .writeTimeout(probeTimeoutS, TimeUnit.SECONDS)
+            .callTimeout(probeTimeoutS + 2, TimeUnit.SECONDS)
+            .build()
+        val models = try {
+            Request.Builder()
+                .url(config.baseUrl.trimEnd('/') + "/v1/models?limit=1")
+                .header("x-api-key", config.apiKey)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .get()
+                .build()
         } catch (e: IllegalArgumentException) {
             return@withContext ProbeResult.Unreachable("Invalid base URL or API key: ${e.message}")
         }
-        val probeHttp = http.newBuilder()
-            .connectTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
-            .readTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
-            .writeTimeout(PROBE_TIMEOUT_S, TimeUnit.SECONDS)
-            .callTimeout(PROBE_TIMEOUT_S + 1, TimeUnit.SECONDS)
-            .build()
+        probeHttp.check(models)?.let { return@withContext it }
+        probeHttp.check(buildRequest("", listOf(ChatMessage(ChatRole.USER, "ping")), 1), fallback = true)!!
+    }
+
+    /** One probe request: its result, or null when [fallback] is false and the status leaves it open. */
+    private suspend fun OkHttpClient.check(request: Request, fallback: Boolean = false): ProbeResult? {
+        val started = System.nanoTime()
         val (code, body) = try {
-            probeHttp.newCall(request).await()
+            newCall(request).await()
         } catch (e: IOException) {
-            return@withContext ProbeResult.Unreachable(e.message ?: e.javaClass.simpleName)
+            val s = (System.nanoTime() - started) / 1e9
+            val what = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            return ProbeResult.Unreachable("$what (${e.javaClass.simpleName}, after ${"%.1f".format(s)} s, ${request.url.withoutQuery()})")
         }
-        when (code) {
+        return when (code) {
             in 200..299 -> ProbeResult.Ok
             401, 403 -> ProbeResult.AuthFailed(code)
-            else -> ProbeResult.BadResponse(code, excerpt(body))
+            else -> if (fallback) ProbeResult.BadResponse(code, excerpt(body)) else null
         }
     }
+
+    private fun okhttp3.HttpUrl.withoutQuery() = "$scheme://$host${if (port != okhttp3.HttpUrl.defaultPort(scheme)) ":$port" else ""}$encodedPath"
 
     private fun buildRequest(system: String, messages: List<ChatMessage>, maxTokens: Int, stream: Boolean = false): Request {
         val payload = MessagesRequest(
@@ -128,7 +151,7 @@ class ClaudeClient(
 
     private companion object {
         const val ANTHROPIC_VERSION = "2023-06-01"
-        const val PROBE_TIMEOUT_S = 3L
+        const val PROBE_TIMEOUT_S = 10L
         val JSON_MEDIA = "application/json".toMediaType()
         val JSON = Json { ignoreUnknownKeys = true; explicitNulls = false }
 

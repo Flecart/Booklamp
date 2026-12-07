@@ -26,6 +26,13 @@ class PureLogicTest {
         assertEquals(NetworkHint.VPN_ON_BUT_UNREACHABLE, AiGatewayImpl.hintFor(ProbeResult.Unreachable("x"), true))
         assertEquals(NetworkHint.AUTH_FAILED, AiGatewayImpl.hintFor(ProbeResult.AuthFailed(403), true))
         assertEquals(NetworkHint.OTHER_ERROR, AiGatewayImpl.hintFor(ProbeResult.BadResponse(500, ""), true))
+        // A public server (api.anthropic.com) being unreachable is not a VPN problem.
+        assertEquals(NetworkHint.OTHER_ERROR, AiGatewayImpl.hintFor(ProbeResult.Unreachable("x"), false, needsVpn = false))
+        assertTrue(AiGatewayImpl.needsVpn("http://axon.home.arpa/anthropic"))
+        assertTrue(AiGatewayImpl.needsVpn("http://10.8.0.1:8090/anthropic"))
+        assertTrue(AiGatewayImpl.needsVpn("http://192.168.1.5:8090"))
+        assertFalse(AiGatewayImpl.needsVpn("https://api.anthropic.com"))
+        assertFalse(AiGatewayImpl.needsVpn("http://8.8.8.8:8090"))
     }
 
     @Test fun mapLexicon() {

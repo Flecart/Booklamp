@@ -163,6 +163,7 @@ class SettingsScreenTest {
         AiStatus(NetworkHint.AUTH_FAILED, vpnActive = true, probe = ProbeResult.AuthFailed(401)) to AiText.SETTINGS_AUTH_FAILED,
         AiStatus(NetworkHint.NOT_CONFIGURED, vpnActive = false, probe = null) to AiText.SETTINGS_NOT_CONFIGURED,
         AiStatus(NetworkHint.OTHER_ERROR, vpnActive = true, probe = ProbeResult.BadResponse(500, "boom")) to "${AiText.OTHER_ERROR}: HTTP 500: boom",
+        AiStatus(NetworkHint.OTHER_ERROR, vpnActive = false, probe = ProbeResult.Unreachable("timeout")) to "${AiText.UNREACHABLE}: timeout",
     )
 
     @Test fun testConnectionShowsMessageForEachHint() {
@@ -176,6 +177,7 @@ class SettingsScreenTest {
             }
             rule.onNodeWithTag(Tags.TEST_RESULT).assertTextContains(expected)
             rule.onNodeWithTag(Tags.TEST_VPN).assertTextContains(if (status.vpnActive) AiText.VPN_ACTIVE else AiText.VPN_INACTIVE)
+            hintDetail(status)?.let { rule.onNodeWithTag(Tags.TEST_DETAIL).assertTextContains(it) }
         }
     }
 
