@@ -61,6 +61,10 @@ internal var SemanticsPropertyReceiver.askMarked by AskMarkKey
 private val MARK_GAP = 10.dp
 private val MARK_WIDTH = 3.dp
 
+/** Test hook: comma-separated words due for review that can be reviewed in place (amber, dotted underline), in order. */
+internal val DueWordsKey = SemanticsPropertyKey<String>("DueWords")
+internal var SemanticsPropertyReceiver.dueWords by DueWordsKey
+
 /** Test hook: comma-separated NEW single characters missing from the dictionary (dotted underline), in order. */
 internal val DottedWordsKey = SemanticsPropertyKey<String>("DottedWords")
 internal var SemanticsPropertyReceiver.dottedWords by DottedWordsKey
@@ -76,16 +80,22 @@ internal fun displayStatus(word: String, statuses: Map<String, WordStatus>): Wor
     statuses[word] ?: WordStatus.NEW
 
 /** How a token is marked in the text. */
-internal enum class Mark { NONE, NEW, LEARNING, UNLISTED }
+internal enum class Mark { NONE, NEW, LEARNING, UNLISTED, DUE }
+
+/** The underline of a [Mark.DUE] word: the learning amber, strong enough to see under the light tint. */
+private val DueUnderline = Brand.WordLearning.copy(alpha = 0.9f)
 
 /**
  * NEW lexicon words (dictionary words and book idioms/terms) get the NEW tint; a NEW token that is not in the
  * lexicon (the segmenter's single-char fallback, often part of an unknown name) only gets a light dotted
- * underline. Book names are never marked.
+ * underline. A word in [due] (its review is due, see CardRepository.dueInReading) is [Mark.DUE]: amber with a
+ * dotted underline, tapping it reviews it in place. Book names are never marked.
  */
-internal fun markFor(t: Token, statuses: Map<String, WordStatus>, lexicon: BookLexicon): Mark {
+internal fun markFor(t: Token, statuses: Map<String, WordStatus>, lexicon: BookLexicon, due: Set<String> = emptySet()): Mark {
     if (!t.isWord || lexicon.isName(t.text)) return Mark.NONE
-    return when (displayStatus(t.text, statuses)) {
+    val status = displayStatus(t.text, statuses)
+    if (t.text in due && status != WordStatus.IGNORED) return Mark.DUE
+    return when (status) {
         WordStatus.LEARNING -> Mark.LEARNING
         WordStatus.KNOWN, WordStatus.IGNORED -> Mark.NONE
         WordStatus.NEW -> if (lexicon.contains(t.text)) Mark.NEW else Mark.UNLISTED
@@ -113,6 +123,8 @@ internal fun ParagraphText(
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
     lexicon: BookLexicon,
+    /** Words whose review is due: marked so they can be reviewed in place. */
+    due: Set<String>,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
     onLongPress: (Token) -> Unit,
@@ -127,14 +139,17 @@ internal fun ParagraphText(
             pop()
         }
     }
-    val marks = remember(tokens, statuses, lexicon) {
-        tokens.mapNotNull { t -> markFor(t, statuses, lexicon).takeIf { it != Mark.NONE }?.let { MarkedRange(t.start, t.end, it) } }
+    val marks = remember(tokens, statuses, lexicon, due) {
+        tokens.mapNotNull { t -> markFor(t, statuses, lexicon, due).takeIf { it != Mark.NONE }?.let { MarkedRange(t.start, t.end, it) } }
     }
     val tinted = remember(marks) {
-        marks.filter { it.mark == Mark.NEW || it.mark == Mark.LEARNING }.joinToString(",") { text.substring(it.start, it.end) }
+        marks.filter { it.mark == Mark.NEW || it.mark == Mark.LEARNING || it.mark == Mark.DUE }.joinToString(",") { text.substring(it.start, it.end) }
     }
     val dotted = remember(marks) {
         marks.filter { it.mark == Mark.UNLISTED }.joinToString(",") { text.substring(it.start, it.end) }
+    }
+    val dueMarked = remember(marks) {
+        marks.filter { it.mark == Mark.DUE }.joinToString(",") { text.substring(it.start, it.end) }
     }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val tap by rememberUpdatedState(onTap)
@@ -151,6 +166,7 @@ internal fun ParagraphText(
             .semantics {
                 tintedWords = tinted
                 dottedWords = dotted
+                dueWords = dueMarked
                 if (marked != null) askMarked = "${marked.first}-${marked.last + 1}"
             }
             .drawWithCache {
@@ -174,12 +190,21 @@ internal fun ParagraphText(
                     bar?.let { drawRoundRect(markColor, it.topLeft, it.size, barRadius) }
                     for ((r, mark) in shapes) {
                         when (mark) {
-                            Mark.NEW, Mark.LEARNING -> drawRoundRect(
-                                color = if (mark == Mark.NEW) Brand.WordNew else Brand.WordLearning,
-                                topLeft = Offset(r.left + inset, r.top),
-                                size = Size((r.width - 2 * inset).coerceAtLeast(1f), r.height),
-                                cornerRadius = radius,
-                            )
+                            Mark.NEW, Mark.LEARNING, Mark.DUE -> {
+                                drawRoundRect(
+                                    color = if (mark == Mark.NEW) Brand.WordNew else Brand.WordLearning,
+                                    topLeft = Offset(r.left + inset, r.top),
+                                    size = Size((r.width - 2 * inset).coerceAtLeast(1f), r.height),
+                                    cornerRadius = radius,
+                                )
+                                if (mark == Mark.DUE) drawLine(
+                                    color = DueUnderline,
+                                    start = Offset(r.left + inset, r.bottom + stroke),
+                                    end = Offset(r.right - inset, r.bottom + stroke),
+                                    strokeWidth = stroke,
+                                    pathEffect = dash,
+                                )
+                            }
                             Mark.UNLISTED -> drawLine(
                                 color = underline,
                                 start = Offset(r.left + inset, r.bottom),
@@ -263,6 +288,7 @@ internal fun PinyinParagraph(
     tokens: List<Token>,
     statuses: Map<String, WordStatus>,
     lexicon: BookLexicon,
+    due: Set<String>,
     pinyin: Map<String, String>,
     fontSize: TextUnit,
     onTap: (Token) -> Unit,
@@ -291,7 +317,7 @@ internal fun PinyinParagraph(
         }
     FlowRow(modifier.fillMaxWidth().testTag(ReaderTags.paragraph(index)).then(markModifier).padding(start = (fontSize.value * 2).dp)) {
         for (t in tokens) {
-            val mark = markFor(t, statuses, lexicon)
+            val mark = markFor(t, statuses, lexicon, due)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = if (t.isWord) Modifier.combinedClickable(onClick = { onTap(t) }, onLongClick = { onLongPress(t) }) else Modifier,
@@ -304,6 +330,10 @@ internal fun PinyinParagraph(
                     modifier = when (mark) {
                         Mark.NEW -> wordShape.background(Brand.WordNew, RoundedCornerShape(4.dp))
                         Mark.LEARNING -> wordShape.background(Brand.WordLearning, RoundedCornerShape(4.dp))
+                        Mark.DUE -> wordShape.background(Brand.WordLearning, RoundedCornerShape(4.dp)).drawBehind {
+                            drawLine(DueUnderline, Offset(0f, size.height), Offset(size.width, size.height), 1.5.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())))
+                        }
                         Mark.UNLISTED -> wordShape.drawBehind {
                             drawLine(underline, Offset(0f, size.height), Offset(size.width, size.height), 1.5.dp.toPx(),
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())))

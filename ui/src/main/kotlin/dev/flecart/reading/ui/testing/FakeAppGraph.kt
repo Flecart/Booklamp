@@ -145,7 +145,21 @@ class FakeAppGraph : AppGraph {
             val c = cardList.value.firstOrNull { it.word == word && it.type == CardType.MEANING_TO_WORD } ?: return null
             return review(c.id, rating, nowMillis, sentence, aiFeedback)
         }
+        override fun dueInReading(untilMillis: Long): Flow<Set<String>> = cardList.map { l ->
+            l.filter { it.type == CardType.WORD_IN_CONTEXT && it.srs.state != CardState.NEW && it.srs.dueMillis <= untilMillis }
+                .mapTo(HashSet()) { it.word }
+        }
+        override suspend fun reviewInReading(word: String, rating: Rating, nowMillis: Long, sentence: String): Card? {
+            readingReviews += word to rating
+            val c = cardList.value.firstOrNull { it.word == word && it.type == CardType.WORD_IN_CONTEXT } ?: return null
+            return review(c.id, rating, nowMillis, sentence, null)
+        }
+        override suspend fun lookedUpInReading(word: String, nowMillis: Long) { readingLookups += word }
     }
+
+    /** Recorded in-reader reviews (word, rating) and lookups of words with cards, in order. */
+    val readingReviews = mutableListOf<Pair<String, Rating>>()
+    val readingLookups = mutableListOf<String>()
 
     /** Saved AI profiles: name to config, in saved order; [aiProfiles] mirrors names and the active one. */
     val profileConfigs = linkedMapOf<String, AiConfig>()

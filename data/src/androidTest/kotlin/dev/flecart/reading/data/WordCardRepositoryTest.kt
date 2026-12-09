@@ -121,4 +121,49 @@ class WordCardRepositoryTest {
         val after = real.review(card.id, Rating.GOOD, now)
         assertTrue(after.srs.reps == 1 && after.srs.dueMillis > now)
     }
+
+    // --- Review while reading ---
+
+    private suspend fun contextCard(word: String) = db.cards().cardOfType(word, CardType.WORD_IN_CONTEXT.name)!!
+
+    @Test fun dueInReadingListsReviewedContextCardsDueInTheWindow() = runTest {
+        cards.addCardsForWord("恐怕", "恐怕要下雨了。", 1, 0)
+        cards.addCardsForWord("书", null, null, null)            // no WORD_IN_CONTEXT card
+        // Never reviewed: not offered in the text (it was just added from there).
+        assertEquals(emptySet<String>(), cards.dueInReading(now + 2 * DAY).first())
+        cards.review(contextCard("恐怕").id, Rating.GOOD, now)  // due in 10 days
+        cards.review(cards.dueCards(now).first { it.word == "书" }.id, Rating.AGAIN, now)
+        assertEquals(emptySet<String>(), cards.dueInReading(now + 2 * DAY).first())
+        assertEquals(setOf("恐怕"), cards.dueInReading(now + 10 * DAY).first())
+    }
+
+    @Test fun reviewInReadingRatesOnlyTheContextCardAndLogsTheSentence() = runTest {
+        cards.addCardsForWord("恐怕", "恐怕要下雨了。", 1, 0)
+        val reviewed = cards.reviewInReading("恐怕", Rating.GOOD, now, "他恐怕不来了。")!!
+        assertEquals(CardType.WORD_IN_CONTEXT, reviewed.type)
+        assertEquals(now + 10 * DAY, reviewed.srs.dueMillis)
+        assertEquals("他恐怕不来了。", db.cards().logsForCard(reviewed.id).single().answer)
+        // The other cards are untouched.
+        assertEquals(3, cards.dueCards(now).size)
+        assertEquals(null, cards.reviewInReading("没有", Rating.GOOD, now, "没有卡片。"))
+    }
+
+    @Test fun lookupPullsTheContextCardForwardWithoutAReview() = runTest {
+        cards.addCardsForWord("恐怕", "恐怕要下雨了。", 1, 0)
+        val id = contextCard("恐怕").id
+        // New card: nothing to pull forward.
+        cards.lookedUpInReading("恐怕", now)
+        assertEquals(CardState.NEW, contextCard("恐怕").state.let(CardState::valueOf))
+        cards.review(id, Rating.GOOD, now)
+        // Within 12 h of a review: kept (e.g. checking the meaning again right after answering).
+        cards.lookedUpInReading("恐怕", now + 3_600_000L)
+        assertEquals(now + 10 * DAY, contextCard("恐怕").dueMillis)
+        now += DAY
+        cards.lookedUpInReading("恐怕", now)
+        val card = contextCard("恐怕")
+        assertEquals(now, card.dueMillis)
+        assertEquals(10.0, card.stability, 0.0)
+        assertEquals(1, db.cards().logsForCard(id).size)
+        assertTrue("恐怕" in cards.dueInReading(now).first())
+    }
 }

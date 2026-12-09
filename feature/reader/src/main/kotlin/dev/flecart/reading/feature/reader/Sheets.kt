@@ -78,6 +78,7 @@ import dev.flecart.reading.feature.settings.AiStatusBanner
 import dev.flecart.reading.model.BookTerm
 import dev.flecart.reading.model.ChatRole
 import dev.flecart.reading.model.DictEntry
+import dev.flecart.reading.model.Rating
 import dev.flecart.reading.model.WordStatus
 import dev.flecart.reading.text.BookLexicon
 import dev.flecart.reading.ui.Brand
@@ -93,6 +94,8 @@ internal fun WordSheet(
     /** The book's term for the word (name, idiom…), if any. */
     term: BookTerm?,
     status: WordStatus,
+    /** Its review is due: the sheet first asks whether the word is remembered, with the meaning hidden. */
+    due: Boolean = false,
     speech: Speech,
     write: (suspend () -> Unit) -> Unit,
     /** Saved AI chats: the ones about this word (or its sentences) are listed under the actions. */
@@ -106,8 +109,20 @@ internal fun WordSheet(
     val entries by produceState<List<DictEntry>?>(null, selection) {
         value = runCatching { graph.dictionary.lookup(selection.word) }.getOrDefault(emptyList())
     }
+    // In-place review: decided once when the sheet opens, so it does not vanish when the answer moves the due date.
+    val reviewing = remember(selection) { due && !isName }
+    var answered by remember(selection) { mutableStateOf<Rating?>(null) }
+    val hidden = reviewing && answered == null
     LaunchedEffect(selection) {
-        if (!isName) runCatching { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
+        if (isName || reviewing) return@LaunchedEffect
+        write { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
+        // A word with cards looked up again is not known yet: its review comes sooner.
+        write { graph.cards.lookedUpInReading(selection.word, System.currentTimeMillis()) }
+    }
+    fun answer(rating: Rating) {
+        answered = rating
+        write { graph.cards.reviewInReading(selection.word, rating, System.currentTimeMillis(), selection.sentence) }
+        if (rating == Rating.AGAIN) write { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
     }
     // Chats about the word first, then explanations of sentences containing it; newest first within each.
     val past by produceState<List<PastChat>>(emptyList(), selection) {
@@ -149,7 +164,7 @@ internal fun WordSheet(
                 }
             }
             val pinyin = list?.map { it.pinyin }?.distinct()?.takeIf { it.isNotEmpty() } ?: listOfNotNull(term?.pinyin)
-            if (pinyin.isNotEmpty()) {
+            if (pinyin.isNotEmpty() && !hidden) {
                 Text(pinyin.joinToString(" · "), style = MaterialTheme.typography.titleMedium, color = Brand.Seal)
             }
             if (!isName) {
@@ -158,7 +173,9 @@ internal fun WordSheet(
             }
             Spacer(Modifier.height(12.dp))
 
-            Column(Modifier.testTag(ReaderTags.WORD_DEFS)) {
+            if (hidden) {
+                ReviewInPlace(onAnswer = ::answer)
+            } else Column(Modifier.testTag(ReaderTags.WORD_DEFS)) {
                 when {
                     list == null -> CircularProgressIndicator(Modifier.size(24.dp))
                     list.isEmpty() && term != null -> Text(
@@ -195,8 +212,17 @@ internal fun WordSheet(
                 modifier = Modifier.testTag(ReaderTags.SENTENCE_IN_SHEET).semantics { highlightStart = at },
             )
 
+            answered?.let {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (it == Rating.AGAIN) "Reviewed: forgot, it comes back soon. 已复习：忘了" else "Reviewed: knew it. 已复习：认识",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Brand.Flame,
+                    modifier = Modifier.testTag(ReaderTags.WORD_REVIEWED),
+                )
+            }
             Spacer(Modifier.height(20.dp))
-            if (!isName) {
+            if (!isName && !hidden) {
                 Button(
                     onClick = { act { graph.cards.addCardsForWord(selection.word, selection.sentence, bookId, selection.chapterIndex) } },
                     modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ADD),
@@ -214,6 +240,7 @@ internal fun WordSheet(
                 }
                 Spacer(Modifier.height(8.dp))
             }
+            if (hidden) return@Column
             FilledTonalButton(onClick = onAskAi, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ASK_AI)) {
                 Text(if (askedHere) "Open past chat 查看记录" else "Ask AI 问AI")
             }
@@ -235,6 +262,28 @@ internal fun tappedOccurrence(sel: WordSelection): Int {
     val at = sel.offsetInSentence
     if (at >= 0 && sel.sentence.startsWith(sel.word, at)) return at
     return sel.sentence.indexOf(sel.word)
+}
+
+/** The question of an in-place review: the meaning stays hidden until the learner says whether they knew it. */
+@Composable
+private fun ReviewInPlace(onAnswer: (Rating) -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag(ReaderTags.WORD_REVIEW)) {
+        Text("Review due. Do you remember it? 复习：还记得吗？", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Think of the meaning first, then answer. 先想意思，再回答。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onAnswer(Rating.AGAIN) }, modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_FORGOT)) {
+                Text("Forgot 忘了")
+            }
+            Button(onClick = { onAnswer(Rating.GOOD) }, modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_KNEW)) {
+                Text("Knew it 认识")
+            }
+        }
+    }
 }
 
 private fun statusLabel(s: WordStatus) = when (s) {

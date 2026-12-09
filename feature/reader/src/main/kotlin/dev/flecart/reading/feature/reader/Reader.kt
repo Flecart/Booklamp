@@ -132,6 +132,10 @@ internal object ReaderTags {
     const val KNOW_REST_DIALOG = "chapter_know_rest_dialog"
     const val SENTENCE_IN_SHEET = "word_sheet_sentence"
     const val WORD_ASK_AI = "word_ask_ai"
+    const val WORD_REVIEW = "word_review"
+    const val WORD_KNEW = "word_review_knew"
+    const val WORD_FORGOT = "word_review_forgot"
+    const val WORD_REVIEWED = "word_reviewed"
     const val WORD_TERM_KIND = "word_term_kind"
     const val EXPLAIN_STREAMING = "explain_streaming"
     const val EXPLAIN_INPUT = "explain_input"
@@ -157,6 +161,8 @@ internal const val MIN_FONT = ReaderPrefs.MIN_FONT_SP.toFloat()
 internal const val MAX_FONT = ReaderPrefs.MAX_FONT_SP.toFloat()
 private const val HEADER_ITEMS = 1
 private const val END_KEY = "chapter-end"
+/** How far ahead a review may be done in the text; FSRS counts the real elapsed time, so early reviews add less. */
+private const val REVIEW_AHEAD_MS = 2 * 86_400_000L
 
 /**
  * What the user tapped: a word in its sentence and paragraph; [offsetInSentence] locates the tapped occurrence.
@@ -202,6 +208,9 @@ internal fun ReaderContent(
     DisposableEffect(model) { onDispose { model.dispose() } }
 
     val statuses by remember(graph) { graph.words.statuses() }.collectAsState(initial = emptyMap())
+    // Words whose review is due within 2 days (when the book was opened): met in the text, they can be reviewed in place.
+    val dueWords by remember(graph) { graph.cards.dueInReading(System.currentTimeMillis() + REVIEW_AHEAD_MS) }
+        .collectAsState(initial = emptySet())
     val context = LocalContext.current
     var fontSize by rememberSaveable { mutableFloatStateOf(ReaderPrefs.DEFAULT_FONT_SP.toFloat()) }
     var showPinyin by rememberSaveable { mutableStateOf(ReaderPrefs.DEFAULT_PINYIN_UNKNOWN) }
@@ -263,6 +272,7 @@ internal fun ReaderContent(
                         model = model,
                         open = open,
                         statuses = statuses,
+                        dueWords = dueWords,
                         fontSize = fontSize.sp,
                         showPinyin = showPinyin,
                         askMark = askMark,
@@ -330,6 +340,7 @@ internal fun ReaderContent(
             selection = sel,
             term = model.lexicon?.term(sel.word),
             status = statuses[sel.word] ?: WordStatus.NEW,
+            due = sel.word in dueWords,
             speech = speech,
             write = model::write,
             chats = chats,
@@ -451,6 +462,7 @@ private fun ChapterPage(
     model: ReaderModel,
     open: OpenChapter,
     statuses: Map<String, WordStatus>,
+    dueWords: Set<String>,
     fontSize: TextUnit,
     showPinyin: Boolean,
     /** The latest long-pressed sentence of the book; marked if it is in this chapter. */
@@ -520,12 +532,12 @@ private fun ChapterPage(
             val marked = askMark?.takeIf { it.chapter == chapter.index && it.paragraph == i }?.let { it.start until it.end }
             if (showPinyin) {
                 PinyinParagraph(
-                    index = i, tokens = tokens, statuses = statuses, lexicon = lexicon, pinyin = model.pinyin,
+                    index = i, tokens = tokens, statuses = statuses, lexicon = lexicon, due = dueWords, pinyin = model.pinyin,
                     fontSize = fontSize, marked = marked, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             } else {
                 ParagraphText(
-                    index = i, text = text, tokens = tokens, statuses = statuses, lexicon = lexicon,
+                    index = i, text = text, tokens = tokens, statuses = statuses, lexicon = lexicon, due = dueWords,
                     fontSize = fontSize, marked = marked, onTap = { onWordTap(i, it) }, onLongPress = { onWordLongPress(i, it) },
                 )
             }

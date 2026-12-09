@@ -81,6 +81,21 @@ interface CardRepository {
      * No-op returning null if the word has no MEANING_TO_WORD card.
      */
     suspend fun recordUseIt(word: String, rating: Rating, nowMillis: Long, sentence: String, aiFeedback: String?): Card?
+
+    /**
+     * Review while reading. Meeting a word in the book tests recognition, so these act on the word's
+     * WORD_IN_CONTEXT card only.
+     * [dueInReading]: words whose WORD_IN_CONTEXT card was already reviewed once and is due by [untilMillis]
+     * (the reader offers them for a quick in-place review).
+     */
+    fun dueInReading(untilMillis: Long): Flow<Set<String>>
+    /** Applies [rating] to [word]'s WORD_IN_CONTEXT card, logging the [sentence] it was met in. Null if it has none. */
+    suspend fun reviewInReading(word: String, rating: Rating, nowMillis: Long, sentence: String): Card?
+    /**
+     * [word] was looked up while reading, a sign it is not known yet: its WORD_IN_CONTEXT card becomes due now.
+     * Not a review (no log, memory state kept). No-op if the card is new, already due, or reviewed in the last 12 hours.
+     */
+    suspend fun lookedUpInReading(word: String, nowMillis: Long)
 }
 
 /** Saved AI setups (e.g. AxonHub over VPN, a public API key): names in saved order and the active one. */

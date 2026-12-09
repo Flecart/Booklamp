@@ -12,6 +12,7 @@ import dev.flecart.reading.model.SrsState
 import dev.flecart.reading.model.WordStatus
 import dev.flecart.reading.srs.Fsrs
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -134,7 +135,27 @@ class CardRepositoryImpl(
         val card = cards.cardOfType(word, CardType.MEANING_TO_WORD.name) ?: return null
         return review(card.id, rating, nowMillis, answer = sentence, aiFeedback = aiFeedback)
     }
+
+    override fun dueInReading(untilMillis: Long): Flow<Set<String>> =
+        cards.dueWordsInContext(untilMillis).map { it.toSet() }
+
+    override suspend fun reviewInReading(word: String, rating: Rating, nowMillis: Long, sentence: String): Card? {
+        val card = cards.cardOfType(word, CardType.WORD_IN_CONTEXT.name)?.takeIf { !it.suspended } ?: return null
+        return review(card.id, rating, nowMillis, answer = sentence)
+    }
+
+    override suspend fun lookedUpInReading(word: String, nowMillis: Long) {
+        db.withTransaction {
+            val card = cards.cardOfType(word, CardType.WORD_IN_CONTEXT.name) ?: return@withTransaction
+            val recent = card.lastReviewMillis?.let { nowMillis - it < LOOKUP_GRACE_MS } ?: true
+            if (card.suspended || card.state == CardState.NEW.name || card.dueMillis <= nowMillis || recent) return@withTransaction
+            cards.update(card.copy(dueMillis = nowMillis))
+        }
+    }
 }
+
+/** A lookup soon after a review (e.g. to see the meaning again) does not pull the card forward. */
+private const val LOOKUP_GRACE_MS = 12 * 3_600_000L
 
 internal fun CardEntity.toSrs() = SrsState(
     state = runCatching { CardState.valueOf(state) }.getOrDefault(CardState.NEW),
