@@ -229,6 +229,24 @@ class ExplainChatScreenTest {
         assertTrue(sent.isEmpty())
     }
 
+    @Test fun onlyTheThreeLatestPastChatsAreListed() {
+        replyByTurn()
+        // Five other sentences with 竟然, explained one after another (file times 1 s apart, newest last).
+        val dir = chats
+        (1..5).forEach { i ->
+            val other = "第${i}句竟然如此。"
+            dir.put(SentenceSelection(other, other, listOf("竟然")), listOf(ChatMessage(ChatRole.USER, EXPLAIN_START), ChatMessage(ChatRole.ASSISTANT, "解释$i")))
+            File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "explain").listFiles()!!
+                .single { f -> f.readText().contains(other) }.setLastModified(1_000_000L * i)
+        }
+        open()
+        rule.touchWord(0, "竟然")
+        rule.waitForTag(ReaderTags.PAST_CHATS)
+        assertEquals(3, (0..4).count { rule.onAllNodesWithTag(ReaderTags.pastChat(it)).fetchSemanticsNodes().isNotEmpty() })
+        rule.onNode(hasText("第5句", substring = true) and hasAnyAncestor(hasTestTag(ReaderTags.PAST_CHATS))).assertExists()
+        assertTrue(rule.onAllNodes(hasText("第2句", substring = true)).fetchSemanticsNodes().isEmpty())
+    }
+
     @Test fun longPressMarksTheSentenceInTheMargin() {
         open()
         rule.touchWord(0, "竟然", long = true)

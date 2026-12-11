@@ -124,7 +124,7 @@ class FakeAppGraph : AppGraph {
         override suspend fun review(cardId: Long, rating: Rating, nowMillis: Long, answer: String?, aiFeedback: String?): Card {
             val c = cardList.value.first { it.id == cardId }
             val due = nowMillis + if (rating == Rating.AGAIN) 60_000L else rating.value * 86_400_000L
-            val updated = c.copy(srs = c.srs.copy(state = CardState.REVIEW, dueMillis = due, reps = c.srs.reps + 1,
+            val updated = c.copy(srs = c.srs.copy(state = CardState.REVIEW, dueMillis = due, reps = c.srs.reps + 1, lastReviewMillis = nowMillis,
                 stability = c.srs.stability + rating.value))
             cardList.value = cardList.value.map { if (it.id == cardId) updated else it }
             return updated
@@ -146,7 +146,9 @@ class FakeAppGraph : AppGraph {
             return review(c.id, rating, nowMillis, sentence, aiFeedback)
         }
         override fun dueInReading(untilMillis: Long): Flow<Set<String>> = cardList.map { l ->
-            l.filter { it.type == CardType.WORD_IN_CONTEXT && it.srs.state != CardState.NEW && it.srs.dueMillis <= untilMillis }
+            // Like the real one, minus the "added in the last 12 h" rule (fake cards have no creation time).
+            val since = System.currentTimeMillis() - 12 * 3_600_000L
+            l.filter { it.type == CardType.WORD_IN_CONTEXT && it.srs.dueMillis <= untilMillis && (it.srs.lastReviewMillis ?: 0L) < since }
                 .mapTo(HashSet()) { it.word }
         }
         override suspend fun reviewInReading(word: String, rating: Rating, nowMillis: Long, sentence: String): Card? {

@@ -126,15 +126,24 @@ class WordCardRepositoryTest {
 
     private suspend fun contextCard(word: String) = db.cards().cardOfType(word, CardType.WORD_IN_CONTEXT.name)!!
 
-    @Test fun dueInReadingListsReviewedContextCardsDueInTheWindow() = runTest {
+    @Test fun dueInReadingListsContextCardsDueInTheWindowButNotJustSeen() = runTest {
         cards.addCardsForWord("恐怕", "恐怕要下雨了。", 1, 0)
         cards.addCardsForWord("书", null, null, null)            // no WORD_IN_CONTEXT card
-        // Never reviewed: not offered in the text (it was just added from there).
+        // Just added: its meaning was just seen, so not offered yet.
         assertEquals(emptySet<String>(), cards.dueInReading(now + 2 * DAY).first())
-        cards.review(contextCard("恐怕").id, Rating.GOOD, now)  // due in 10 days
-        cards.review(cards.dueCards(now).first { it.word == "书" }.id, Rating.AGAIN, now)
+        // A day later, never reviewed: offered.
+        now += DAY
+        assertEquals(setOf("恐怕"), cards.dueInReading(now + 2 * DAY).first())
+        val id = contextCard("恐怕").id
+        cards.review(id, Rating.GOOD, now)                       // due in 10 days
         assertEquals(emptySet<String>(), cards.dueInReading(now + 2 * DAY).first())
-        assertEquals(setOf("恐怕"), cards.dueInReading(now + 10 * DAY).first())
+        now += DAY
+        assertEquals(setOf("恐怕"), cards.dueInReading(now + 9 * DAY).first())
+        // Forgotten: due tomorrow, but reviewed just now, so not offered again for 12 hours.
+        cards.review(id, Rating.AGAIN, now)
+        assertEquals(emptySet<String>(), cards.dueInReading(now + 2 * DAY).first())
+        now += 13 * 3_600_000L
+        assertEquals(setOf("恐怕"), cards.dueInReading(now + 2 * DAY).first())
     }
 
     @Test fun reviewInReadingRatesOnlyTheContextCardAndLogsTheSentence() = runTest {

@@ -137,7 +137,7 @@ class CardRepositoryImpl(
     }
 
     override fun dueInReading(untilMillis: Long): Flow<Set<String>> =
-        cards.dueWordsInContext(untilMillis).map { it.toSet() }
+        cards.dueWordsInContext(untilMillis, since = clock() - RECENT_MS).map { it.toSet() }
 
     override suspend fun reviewInReading(word: String, rating: Rating, nowMillis: Long, sentence: String): Card? {
         val card = cards.cardOfType(word, CardType.WORD_IN_CONTEXT.name)?.takeIf { !it.suspended } ?: return null
@@ -147,15 +147,18 @@ class CardRepositoryImpl(
     override suspend fun lookedUpInReading(word: String, nowMillis: Long) {
         db.withTransaction {
             val card = cards.cardOfType(word, CardType.WORD_IN_CONTEXT.name) ?: return@withTransaction
-            val recent = card.lastReviewMillis?.let { nowMillis - it < LOOKUP_GRACE_MS } ?: true
+            val recent = card.lastReviewMillis?.let { nowMillis - it < RECENT_MS } ?: true
             if (card.suspended || card.state == CardState.NEW.name || card.dueMillis <= nowMillis || recent) return@withTransaction
             cards.update(card.copy(dueMillis = nowMillis))
         }
     }
 }
 
-/** A lookup soon after a review (e.g. to see the meaning again) does not pull the card forward. */
-private const val LOOKUP_GRACE_MS = 12 * 3_600_000L
+/**
+ * "Just seen": a card added or reviewed this recently is not offered for review in the text (its meaning was
+ * just shown), and a lookup this soon after a review (e.g. to see the meaning again) does not pull it forward.
+ */
+private const val RECENT_MS = 12 * 3_600_000L
 
 internal fun CardEntity.toSrs() = SrsState(
     state = runCatching { CardState.valueOf(state) }.getOrDefault(CardState.NEW),

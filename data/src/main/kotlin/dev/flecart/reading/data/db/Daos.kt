@@ -128,9 +128,10 @@ interface CardDao {
 
     @Query(
         """SELECT DISTINCT word FROM cards
-           WHERE suspended = 0 AND type = 'WORD_IN_CONTEXT' AND state != 'NEW' AND dueMillis <= :until"""
+           WHERE suspended = 0 AND type = 'WORD_IN_CONTEXT' AND dueMillis <= :until
+             AND createdAtMillis < :since AND COALESCE(lastReviewMillis, 0) < :since"""
     )
-    fun dueWordsInContext(until: Long): Flow<List<String>>
+    fun dueWordsInContext(until: Long, since: Long): Flow<List<String>>
 
     /** Words whose every active non-USE_IT card has stability >= [minStability]; least recently reviewed first. */
     @Query(

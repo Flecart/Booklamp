@@ -33,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,8 +113,11 @@ internal fun WordSheet(
     }
     // In-place review: decided once when the sheet opens, so it does not vanish when the answer moves the due date.
     val reviewing = remember(selection) { due && !isName }
+    // Anki style: the meaning is hidden until "显示答案", then rated with the 4 buttons.
+    var revealed by remember(selection) { mutableStateOf(false) }
     var answered by remember(selection) { mutableStateOf<Rating?>(null) }
-    val hidden = reviewing && answered == null
+    val hidden = reviewing && !revealed
+    val pending = reviewing && answered == null
     LaunchedEffect(selection) {
         if (isName || reviewing) return@LaunchedEffect
         write { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
@@ -124,11 +129,10 @@ internal fun WordSheet(
         write { graph.cards.reviewInReading(selection.word, rating, System.currentTimeMillis(), selection.sentence) }
         if (rating == Rating.AGAIN) write { graph.words.recordLookup(selection.word, selection.sentence, bookId) }
     }
-    // Chats about the word first, then explanations of sentences containing it; newest first within each.
+    // Chats about the word or explaining a sentence containing it, newest first (all() is sorted by time).
     val past by produceState<List<PastChat>>(emptyList(), selection) {
         value = withContext(Dispatchers.IO) { runCatching { chats.all() }.getOrDefault(emptyList()) }
             .filter { it.mentions(selection.word) }
-            .sortedBy { it.word != selection.word }
     }
     val askedHere = past.any { it.word == selection.word && it.selection.sentence == selection.sentence }
     // Writes go to the app scope (via [write]) so they finish even if the reader closes right after.
@@ -174,7 +178,7 @@ internal fun WordSheet(
             Spacer(Modifier.height(12.dp))
 
             if (hidden) {
-                ReviewInPlace(onAnswer = ::answer)
+                ReviewPrompt(onShow = { revealed = true })
             } else Column(Modifier.testTag(ReaderTags.WORD_DEFS)) {
                 when {
                     list == null -> CircularProgressIndicator(Modifier.size(24.dp))
@@ -212,17 +216,21 @@ internal fun WordSheet(
                 modifier = Modifier.testTag(ReaderTags.SENTENCE_IN_SHEET).semantics { highlightStart = at },
             )
 
+            if (pending && revealed) {
+                Spacer(Modifier.height(16.dp))
+                ReadingRatingRow(onRate = ::answer)
+            }
             answered?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (it == Rating.AGAIN) "Reviewed: forgot, it comes back soon. 已复习：忘了" else "Reviewed: knew it. 已复习：认识",
+                    "已复习：${ratingLabel(it)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = Brand.Flame,
                     modifier = Modifier.testTag(ReaderTags.WORD_REVIEWED),
                 )
             }
             Spacer(Modifier.height(20.dp))
-            if (!isName && !hidden) {
+            if (!isName && !pending) {
                 Button(
                     onClick = { act { graph.cards.addCardsForWord(selection.word, selection.sentence, bookId, selection.chapterIndex) } },
                     modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ADD),
@@ -240,11 +248,13 @@ internal fun WordSheet(
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            if (hidden) return@Column
+            if (pending) return@Column
             FilledTonalButton(onClick = onAskAi, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_ASK_AI)) {
                 Text(if (askedHere) "Open past chat 查看记录" else "Ask AI 问AI")
             }
+            // The 3 latest only: a long list of old sentences is more noise than help.
             val others = past.filterNot { it.word == selection.word && it.selection.sentence == selection.sentence }
+                .sortedByDescending { it.time }.take(MAX_PAST_CHATS)
             if (others.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
                 PastChatList(others, highlight = selection.word, onOpen = onOpenChat)
@@ -252,6 +262,8 @@ internal fun WordSheet(
         }
     }
 }
+
+private const val MAX_PAST_CHATS = 3
 
 /** Test hook: char offset in the sheet's sentence of the highlighted (tapped) occurrence, -1 if none. */
 internal val HighlightStartKey = SemanticsPropertyKey<Int>("HighlightStart")
@@ -264,26 +276,43 @@ internal fun tappedOccurrence(sel: WordSelection): Int {
     return sel.sentence.indexOf(sel.word)
 }
 
-/** The question of an in-place review: the meaning stays hidden until the learner says whether they knew it. */
+/** An in-place review before the answer: think of the meaning, then show it. */
 @Composable
-private fun ReviewInPlace(onAnswer: (Rating) -> Unit) {
+private fun ReviewPrompt(onShow: () -> Unit) {
     Column(Modifier.fillMaxWidth().testTag(ReaderTags.WORD_REVIEW)) {
-        Text("Review due. Do you remember it? 复习：还记得吗？", style = MaterialTheme.typography.titleSmall)
-        Text(
-            "Think of the meaning first, then answer. 先想意思，再回答。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text("该复习了：还记得意思吗？", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onAnswer(Rating.AGAIN) }, modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_FORGOT)) {
-                Text("Forgot 忘了")
+        Button(onClick = onShow, modifier = Modifier.fillMaxWidth().testTag(ReaderTags.WORD_SHOW_ANSWER)) { Text("显示答案") }
+    }
+}
+
+/** Anki's 4 buttons, as on the review screen: 重来 (again), 难 (hard), 好 (good), 容易 (easy). */
+@Composable
+private fun ReadingRatingRow(onRate: (Rating) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        for (r in Rating.entries) {
+            val (bg, fg) = when (r) {
+                Rating.AGAIN -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.onTertiary
+                Rating.HARD -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurface
+                Rating.GOOD -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
+                Rating.EASY -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
             }
-            Button(onClick = { onAnswer(Rating.GOOD) }, modifier = Modifier.weight(1f).testTag(ReaderTags.WORD_KNEW)) {
-                Text("Knew it 认识")
-            }
+            Button(
+                onClick = { onRate(r) },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = fg),
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                modifier = Modifier.weight(1f).testTag(ReaderTags.rate(r)),
+            ) { Text(ratingLabel(r), style = MaterialTheme.typography.titleSmall) }
         }
     }
+}
+
+private fun ratingLabel(r: Rating) = when (r) {
+    Rating.AGAIN -> "重来"
+    Rating.HARD -> "难"
+    Rating.GOOD -> "好"
+    Rating.EASY -> "容易"
 }
 
 private fun statusLabel(s: WordStatus) = when (s) {

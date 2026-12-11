@@ -85,8 +85,8 @@ interface CardRepository {
     /**
      * Review while reading. Meeting a word in the book tests recognition, so these act on the word's
      * WORD_IN_CONTEXT card only.
-     * [dueInReading]: words whose WORD_IN_CONTEXT card was already reviewed once and is due by [untilMillis]
-     * (the reader offers them for a quick in-place review).
+     * [dueInReading]: words whose WORD_IN_CONTEXT card is due by [untilMillis], never-reviewed cards included
+     * (the reader offers them for a quick in-place review). Cards added or reviewed in the last 12 hours are left out.
      */
     fun dueInReading(untilMillis: Long): Flow<Set<String>>
     /** Applies [rating] to [word]'s WORD_IN_CONTEXT card, logging the [sentence] it was met in. Null if it has none. */
