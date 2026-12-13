@@ -91,6 +91,8 @@ internal object Tags {
     const val BACKUP_PROGRESS = "settings_backup_progress"
     const val BACKUP_ERROR = "settings_backup_error"
     const val RESTORE_CONFIRM = "settings_restore_confirm"
+    const val AUTO_BACKUPS = "settings_auto_backups"
+    fun autoBackup(i: Int) = "settings_auto_backup_$i"
     const val REDO_PLACEMENT = "settings_redo_placement"
     const val VPN_BUTTON = "settings_vpn_button"
     const val FONT_SLIDER = "settings_font_slider"

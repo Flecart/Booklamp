@@ -36,7 +36,7 @@ class WordRepositoryImpl internal constructor(
         val now = clock()
         db.withTransaction {
             dao.insertIgnore(WordEntity(word = word, status = WordStatus.NEW.name, updatedAtMillis = now))
-            dao.recordLookup(word, sentence, bookId, now)
+            dao.recordLookup(word, sentence, bookId)
         }
     }
 
@@ -47,7 +47,7 @@ class WordRepositoryImpl internal constructor(
             for (w in words) {
                 if (w.isEmpty()) continue
                 dao.insertIgnore(WordEntity(word = w, status = WordStatus.NEW.name, updatedAtMillis = now))
-                dao.incrementEncounters(w, now)
+                dao.incrementEncounters(w)
             }
         }
     }

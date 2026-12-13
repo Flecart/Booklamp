@@ -55,6 +55,12 @@ interface BookDao {
     @Upsert
     suspend fun upsertPosition(position: ReadingPositionEntity)
 
+    @Query("SELECT * FROM books ORDER BY id")
+    suspend fun allBooks(): List<BookEntity>
+
+    @Query("SELECT * FROM reading_positions")
+    suspend fun allPositions(): List<ReadingPositionEntity>
+
     @Query("DELETE FROM reading_positions WHERE bookId = :bookId")
     suspend fun deletePosition(bookId: Long)
 }
@@ -84,16 +90,24 @@ interface WordDao {
     @Query("UPDATE words SET status = :status, updatedAtMillis = :now WHERE word = :word")
     suspend fun setStatus(word: String, status: String, now: Long)
 
-    @Query("UPDATE words SET encounters = encounters + 1, updatedAtMillis = :now WHERE word = :word")
-    suspend fun incrementEncounters(word: String, now: Long)
+    // updatedAtMillis is "status last changed" (sync merges statuses by it), so counters leave it alone.
+    @Query("UPDATE words SET encounters = encounters + 1 WHERE word = :word")
+    suspend fun incrementEncounters(word: String)
 
     @Query(
-        """UPDATE words SET lookups = lookups + 1, updatedAtMillis = :now,
+        """UPDATE words SET lookups = lookups + 1,
                firstSeenSentence = COALESCE(firstSeenSentence, :sentence),
                firstSeenBookId = COALESCE(firstSeenBookId, :bookId)
            WHERE word = :word"""
     )
-    suspend fun recordLookup(word: String, sentence: String?, bookId: Long?, now: Long)
+    suspend fun recordLookup(word: String, sentence: String?, bookId: Long?)
+
+    /** Words worth carrying to another phone: judged ones (not NEW) and looked-up ones. */
+    @Query("SELECT * FROM words WHERE status != 'NEW' OR lookups > 0 ORDER BY word")
+    suspend fun exchangeable(): List<WordEntity>
+
+    @Query("SELECT * FROM words WHERE word IN (:words)")
+    suspend fun words(words: List<String>): List<WordEntity>
 
     @Query("SELECT COUNT(*) FROM words WHERE status = :status")
     fun countWithStatus(status: String): Flow<Int>
@@ -143,6 +157,12 @@ interface CardDao {
            LIMIT :limit"""
     )
     suspend fun wordsWithMinStability(minStability: Double, limit: Int): List<String>
+
+    @Query("SELECT * FROM cards ORDER BY id")
+    suspend fun all(): List<CardEntity>
+
+    @Query("SELECT * FROM review_logs ORDER BY reviewedAtMillis, id")
+    suspend fun allLogs(): List<ReviewLogEntity>
 
     @Insert
     suspend fun insertLog(log: ReviewLogEntity): Long

@@ -98,6 +98,12 @@ internal fun LibraryContent(graph: AppGraph, onOpenBook: (Long) -> Unit) {
         snackbar.showSnackbar(done.message)
         EpubImports.acknowledge(done)
     }
+    val dataJob by DataJobs.status.collectAsState()
+    LaunchedEffect(dataJob) {
+        val done = dataJob as? DataJob.Done ?: return@LaunchedEffect
+        snackbar.showSnackbar(done.message)
+        DataJobs.acknowledge(done)
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -122,6 +128,7 @@ internal fun LibraryContent(graph: AppGraph, onOpenBook: (Long) -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
+                actions = { LibraryDataMenu(graph) },
             )
         },
         floatingActionButton = {
@@ -136,6 +143,7 @@ internal fun LibraryContent(graph: AppGraph, onOpenBook: (Long) -> Unit) {
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad)) {
             if (importing) LinearProgressIndicator(Modifier.fillMaxWidth().testTag(LibraryTags.PROGRESS))
+            DataJobProgress()
             val list = books
             when {
                 list == null -> Unit

@@ -238,6 +238,42 @@ class FakeAppGraph : AppGraph {
         override suspend fun import(input: InputStream) { require(input.readBytes().decodeToString() == "fake-backup") { "not a backup" }; imported++ }
     }
 
+    /** Exchange fake: export writes "fake-exchange", merge accepts only that and returns [mergeResult]. */
+    val exchangeExports = mutableListOf<Boolean>()
+    val merges = mutableListOf<Boolean>()
+    var mergeResult = MergeResult(cardsAdded = 2, reviews = 5)
+    var csvExports = 0
+    val autoBackupFiles = mutableListOf<java.io.File>()
+    override val exchange = object : ExchangeRepository {
+        override suspend fun export(out: java.io.OutputStream, includeBooks: Boolean) {
+            out.write("fake-exchange".toByteArray()); exchangeExports += includeBooks
+        }
+        override suspend fun merge(input: InputStream, backupFirst: Boolean): MergeResult {
+            require(input.readBytes().decodeToString() == "fake-exchange") { "这不是书灯的导出文件" }
+            merges += backupFirst
+            return mergeResult
+        }
+        override suspend fun exportVocabularyCsv(out: java.io.OutputStream) { out.write("\"词语\"\r\n".toByteArray()); csvExports++ }
+        override suspend fun autoBackups(): List<java.io.File> = autoBackupFiles.toList()
+    }
+
+    val syncSettings = MutableStateFlow(SyncSettings())
+    val syncState = MutableStateFlow(SyncState())
+    var syncCalls = 0
+    override val sync = object : SyncRepository {
+        override fun settings(): Flow<SyncSettings> = syncSettings
+        override fun state(): Flow<SyncState> = syncState
+        override suspend fun setFolder(uri: String?) { syncSettings.value = syncSettings.value.copy(folderUri = uri, folderName = uri?.substringAfterLast('/')) }
+        override suspend fun setAuto(auto: Boolean) { syncSettings.value = syncSettings.value.copy(auto = auto) }
+        override suspend fun setIncludeBooks(include: Boolean) { syncSettings.value = syncSettings.value.copy(includeBooks = include) }
+        override suspend fun syncNow(): Result<MergeResult> {
+            syncCalls++
+            syncState.value = SyncState(lastSyncMillis = 1_700_000_000_000L, lastResult = mergeResult)
+            return Result.success(mergeResult)
+        }
+        override suspend fun syncIfDue() { if (syncSettings.value.folderUri != null && syncSettings.value.auto) syncNow() }
+    }
+
     /** Runs immediately-dispatched in tests; tests that need ordering can await idle. */
     override val appScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
 }

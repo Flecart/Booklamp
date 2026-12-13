@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +50,22 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalAppGraph provides graph) { AppNav(openUri, freshLaunch) }
             }
         }
+    }
+
+    // Folder sync (if set up and on): pull the other phones' changes on opening, push ours on leaving.
+    override fun onStart() {
+        super.onStart()
+        syncIfDue()
+    }
+
+    override fun onStop() {
+        syncIfDue()
+        super.onStop()
+    }
+
+    private fun syncIfDue() {
+        val graph = (application as ReadingApp).graph
+        graph.appScope.launch { graph.sync.syncIfDue() }
     }
 }
 

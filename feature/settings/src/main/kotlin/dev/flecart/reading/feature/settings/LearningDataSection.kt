@@ -60,6 +60,9 @@ internal object BackupText {
     const val NOT_A_BACKUP = "This file isn't a Shudeng backup"
     const val RESTORE_FAILED = "Restore failed"
     const val EXPORT_FAILED = "Export failed"
+    const val AUTO_BACKUPS = "恢复自动备份…"
+    const val AUTO_TITLE = "自动备份"
+    const val AUTO_EXPLAINER = "合并或同步前保存的完整备份（最近 3 个）。恢复会替换本机的全部数据。"
     const val REDO = "Redo vocabulary check 重新测试词汇"
     const val REDO_EXPLAINER = "Re-run the short placement check that marks the words you already know."
 }
@@ -155,6 +158,7 @@ internal fun LearningDataSection(graph: AppGraph, onRedoPlacement: () -> Unit, s
     var exportBusy by remember { mutableStateOf(false) }
     var exportError by remember { mutableStateOf<String?>(null) }
     var pendingImport by remember { mutableStateOf<(() -> InputStream)?>(null) }
+    var autoList by remember { mutableStateOf<List<java.io.File>?>(null) }
 
     val busy: String? = when {
         restore == RestorePhase.Running -> BackupText.RESTORING
@@ -218,6 +222,29 @@ internal fun LearningDataSection(graph: AppGraph, onRedoPlacement: () -> Unit, s
             },
             modifier = Modifier.testTag(Tags.RESTORE),
         ) { Text(BackupText.RESTORE) }
+    }
+    TextButton(
+        enabled = busy == null,
+        onClick = { scope.launch { autoList = runCatching { graph.exchange.autoBackups() }.getOrDefault(emptyList()) } },
+        modifier = Modifier.testTag(Tags.AUTO_BACKUPS),
+    ) { Text(BackupText.AUTO_BACKUPS) }
+    autoList?.let { files ->
+        AlertDialog(
+            onDismissRequest = { autoList = null },
+            title = { Text(BackupText.AUTO_TITLE) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(BackupText.AUTO_EXPLAINER, style = MaterialTheme.typography.bodyMedium)
+                    if (files.isEmpty()) Text("还没有自动备份", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    files.forEachIndexed { i, f ->
+                        TextButton(onClick = { autoList = null; pendingImport = { f.inputStream() } },
+                            modifier = Modifier.testTag(Tags.autoBackup(i))) { Text(fmt.format(Date(f.lastModified()))) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { autoList = null }) { Text(BackupText.CANCEL) } },
+        )
     }
     busy?.let { label ->
         Column(Modifier.fillMaxWidth().testTag(Tags.BACKUP_PROGRESS), verticalArrangement = Arrangement.spacedBy(4.dp)) {

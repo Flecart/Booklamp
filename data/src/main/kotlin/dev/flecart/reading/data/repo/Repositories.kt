@@ -141,6 +141,55 @@ interface BackupRepository {
     suspend fun import(input: InputStream)
 }
 
+/** What a merge changed on this phone. */
+data class MergeResult(
+    val words: Int = 0, val cardsAdded: Int = 0, val cardsUpdated: Int = 0,
+    val reviews: Int = 0, val positions: Int = 0, val books: Int = 0,
+) {
+    val changed: Boolean get() = words + cardsAdded + cardsUpdated + reviews + positions + books > 0
+    operator fun plus(o: MergeResult) = MergeResult(words + o.words, cardsAdded + o.cardsAdded, cardsUpdated + o.cardsUpdated,
+        reviews + o.reviews, positions + o.positions, books + o.books)
+}
+
+/**
+ * Exchange file for moving learning data between phones: words, cards with their schedule, review history and
+ * reading positions, books optional. Unlike [BackupRepository.import] it is merged in, never replacing:
+ * reviews are united, for each card the copy reviewed last wins, for each word the latest status change wins.
+ */
+interface ExchangeRepository {
+    suspend fun export(out: java.io.OutputStream, includeBooks: Boolean)
+    /** Validates first (IllegalArgumentException, nothing changed, if [input] is not an exchange file), then merges in
+     *  one transaction. With [backupFirst] a full backup is saved first (see [autoBackups]); if that fails nothing is merged.
+     *  Books in the file that are not on this phone are added. */
+    suspend fun merge(input: InputStream, backupFirst: Boolean): MergeResult
+    /** Vocabulary as CSV (UTF-8): word, pinyin, meaning, status, next review, reviews, lapses, sentence. */
+    suspend fun exportVocabularyCsv(out: java.io.OutputStream)
+    /** Full backups saved before merges, newest first; [BackupRepository.import] restores one. */
+    suspend fun autoBackups(): List<java.io.File>
+}
+
+data class SyncSettings(val folderUri: String? = null, val folderName: String? = null,
+                        val auto: Boolean = true, val includeBooks: Boolean = false)
+data class SyncState(val running: Boolean = false, val lastSyncMillis: Long? = null,
+                     val lastResult: MergeResult? = null, val error: String? = null)
+
+/**
+ * Sync through a folder that another app (e.g. DriveSync) keeps in step with the cloud. Each phone writes only its
+ * own exchange file there and merges the others'; with [SyncSettings.includeBooks] each book is copied once.
+ */
+interface SyncRepository {
+    fun settings(): Flow<SyncSettings>
+    fun state(): Flow<SyncState>
+    /** A tree URI from ACTION_OPEN_DOCUMENT_TREE (its permission is persisted here), or null to stop syncing. */
+    suspend fun setFolder(uri: String?)
+    suspend fun setAuto(auto: Boolean)
+    suspend fun setIncludeBooks(include: Boolean)
+    /** Merges the other phones' files, then writes this phone's. Never throws. */
+    suspend fun syncNow(): Result<MergeResult>
+    /** [syncNow] if a folder is set, auto sync is on and no sync started in the last 10 seconds. */
+    suspend fun syncIfDue()
+}
+
 /**
  * Wave 4: per-book lexicon (character names, places, sects, chengyu and set phrases the dictionary lacks).
  * The reader and stats must segment a book with [lexicon] so they agree.
@@ -169,6 +218,9 @@ interface AppGraph {
     val backup: BackupRepository
     /** Wave 4. */
     val bookLexicon: BookLexiconRepository
+    /** Merge-able export/import and folder sync. */
+    val exchange: ExchangeRepository
+    val sync: SyncRepository
     /** App-lifetime scope for writes that must survive leaving a screen (position saves, status changes). */
     val appScope: kotlinx.coroutines.CoroutineScope
 }
