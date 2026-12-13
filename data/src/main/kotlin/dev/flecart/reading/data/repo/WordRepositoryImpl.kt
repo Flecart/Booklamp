@@ -61,15 +61,14 @@ class WordRepositoryImpl internal constructor(
         if (maxLevel < 1) return 0
         val headwords = hskHeadwords(maxLevel).filter { it.isNotEmpty() }.distinct()
         if (headwords.isEmpty()) return 0
-        val now = clock()
         // Absent -> KNOWN (insert) and NEW -> KNOWN (a NEW row from recordEncounters means "not yet judged",
         // same as absent). LEARNING/KNOWN/IGNORED rows are left untouched.
         return db.withTransaction {
             headwords.chunked(BATCH).sumOf { chunk ->
-                val inserted = dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = now) })
+                val inserted = dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = BULK_TIME) })
                     .count { it != -1L }
                 // Freshly inserted rows are already KNOWN, so they are not counted twice here.
-                inserted + dao.setStatusWhere(chunk, WordStatus.NEW.name, WordStatus.KNOWN.name, now)
+                inserted + dao.setStatusWhere(chunk, WordStatus.NEW.name, WordStatus.KNOWN.name, BULK_TIME)
             }
         }
     }
@@ -77,13 +76,12 @@ class WordRepositoryImpl internal constructor(
     override suspend fun markNewAsKnown(words: Collection<String>): Int {
         val wanted = words.filter { it.isNotEmpty() }.distinct()
         if (wanted.isEmpty()) return 0
-        val now = clock()
         return db.withTransaction {
             wanted.chunked(BATCH).sumOf { chunk ->
-                val inserted = dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = now) })
+                val inserted = dao.insertAllIgnore(chunk.map { WordEntity(word = it, status = WordStatus.KNOWN.name, updatedAtMillis = BULK_TIME) })
                     .count { it != -1L }
                 // Freshly inserted rows are already KNOWN, so they are not counted twice here.
-                inserted + dao.setStatusWhere(chunk, WordStatus.NEW.name, WordStatus.KNOWN.name, now)
+                inserted + dao.setStatusWhere(chunk, WordStatus.NEW.name, WordStatus.KNOWN.name, BULK_TIME)
             }
         }
     }
@@ -91,6 +89,9 @@ class WordRepositoryImpl internal constructor(
     private companion object {
         /** Rows / bound parameters per statement (SQLite limit is 999 on older Android). */
         const val BATCH = 500
+        /** Bulk marks (placement, "I know the rest") are not dated: when phones are merged, any word the
+         *  learner judged one by one on another phone wins over them (see ExchangeRepositoryImpl). */
+        const val BULK_TIME = 0L
     }
 }
 

@@ -115,6 +115,9 @@ internal object DataJobs {
         return true
     }
 
+    /** Tests: forget a finished job left over from an earlier test. */
+    internal fun resetForTest() { _status.value = null }
+
     fun acknowledge(shown: DataJob.Done) {
         _status.compareAndSet(shown, null)
     }
@@ -180,7 +183,7 @@ internal fun LibraryDataMenu(graph: AppGraph) {
         if (uri != null) pendingImport = { resolver.openInputStream(uri) ?: throw IOException("无法打开文件") }
     }
     val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) scope.launch { runCatching { graph.sync.setFolder(uri.toString()) } }
+        if (uri != null) scope.launch { graph.sync.setFolder(uri.toString()) }   // failures show in the dialog
     }
 
     Box {

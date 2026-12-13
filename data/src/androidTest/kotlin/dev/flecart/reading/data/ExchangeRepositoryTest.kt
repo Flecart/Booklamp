@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -47,7 +48,7 @@ class ExchangeRepositoryTest {
         val library = LibraryRepositoryImpl(db, dir, { f ->
             ParsedBook(f.readText(), null, "zh", null, null, listOf(ParsedChapter(0, "一", listOf("段一", "段二"))))
         }) { now }
-        val words = WordRepositoryImpl(db) { now }
+        val words = WordRepositoryImpl(db, { now }) { setOf("知道", "突然", "从来") }
         val cards = CardRepositoryImpl(db, ::fakeScheduler, { now })
         var backups = 0
         var failBackup = false
@@ -62,7 +63,8 @@ class ExchangeRepositoryTest {
             ws.associateWith { listOf(DictEntry(it, it, "pīn yīn", "pin1 yin1", listOf("meaning, \"quoted\""), 4, 1)) }
         }, { now }, device = name)
         val sync = SyncRepositoryImpl(exchange, context.getSharedPreferences("sync-test-$name-${System.nanoTime()}", 0),
-            folderFor = { FileSyncFolder(shared) }, persist = { _, _ -> }, folderName = { "Shudeng" }, clock = { now })
+            folderFor = { FileSyncFolder(shared) }, persist = { _, _ -> }, folderName = { "Shudeng" },
+            deviceIdFile = File(dir, "device_id"), clock = { now })
 
         suspend fun export(books: Boolean = false): ByteArray =
             ByteArrayOutputStream().also { exchange.export(it, books) }.toByteArray()
@@ -234,5 +236,35 @@ class ExchangeRepositoryTest {
         assertEquals(0, after.books)
         assertEquals(1, after.cardsUpdated)
         assertTrue(b.library.books().first().isEmpty())
+    }
+
+    @Test fun placementOnANewPhoneDoesNotOverrideWordsJudgedOneByOne() = runBlocking {
+        val a = phone("a"); val b = phone("b")
+        a.words.setStatus("突然", WordStatus.LEARNING)
+        a.words.setStatus("从来", WordStatus.IGNORED)
+        now += DAY
+        b.words.markHskLevelsKnown(4)            // the second phone's placement check, later
+        b.merge(a.export()); a.merge(b.export())
+        for (p in listOf(a, b)) {
+            assertEquals(WordStatus.LEARNING, p.words.status("突然"))
+            assertEquals(WordStatus.IGNORED, p.words.status("从来"))
+            assertEquals(WordStatus.KNOWN, p.words.status("知道"))
+        }
+    }
+
+    @Test fun aBookWhoseEpubArrivesLateIsStillImportedAndLinked() = runBlocking {
+        val a = phone("a"); val b = phone("b")
+        a.sync.setFolder("content://tree"); b.sync.setFolder("content://tree")
+        b.sync.setIncludeBooks(true)
+        val book = a.library.importEpub("活着".byteInputStream(), "huozhe.epub")
+        a.cards.addCardsForWord("恐怕", "恐怕要下雨了。", book, 0)
+        a.sync.syncNow().getOrThrow()            // A does not copy books (yet)
+        assertEquals(0, b.sync.syncNow().getOrThrow().books)
+        assertNull(b.card("恐怕")!!.bookId)
+
+        a.sync.setIncludeBooks(true)
+        a.sync.syncNow().getOrThrow()            // the EPUB arrives; A's own file did not change
+        assertEquals(1, b.sync.syncNow().getOrThrow().books)
+        assertEquals(b.library.books().first().single().id, b.card("恐怕")!!.bookId)
     }
 }

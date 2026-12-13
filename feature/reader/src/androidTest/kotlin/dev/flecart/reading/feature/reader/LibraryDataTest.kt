@@ -14,6 +14,7 @@ import dev.flecart.reading.ui.ShudengTheme
 import dev.flecart.reading.ui.testing.FakeAppGraph
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +29,8 @@ class LibraryDataTest {
     private val written = mutableMapOf<String, ByteArrayOutputStream>()
     private var importBytes = "fake-exchange".toByteArray()
     private var folder: String? = "content://tree/Shudeng"
+
+    @Before fun reset() = DataJobs.resetForTest()
 
     private fun show() {
         val streams = DataStreams(

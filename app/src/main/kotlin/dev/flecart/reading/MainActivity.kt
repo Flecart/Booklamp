@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.widget.Toast
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -87,6 +88,9 @@ fun AppNav(openUri: Uri? = null, freshLaunch: Boolean = true) {
             return@LaunchedEffect
         }
         val last = LastBook.get(context) ?: return@LaunchedEffect
+        // With folder sync on, let the other phones' reading position arrive before the book opens
+        // (a few seconds at most; the sync itself carries on in the background).
+        withTimeoutOrNull(4_000) { graph.appScope.async { graph.sync.syncIfDue() }.await() }
         if (graph.library.books().first().any { it.id == last }) nav.navigate("reader/$last") else LastBook.clear(context)
     }
     LaunchedEffect(openUri) {

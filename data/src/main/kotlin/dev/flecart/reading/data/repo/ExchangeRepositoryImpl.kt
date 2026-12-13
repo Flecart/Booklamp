@@ -378,6 +378,11 @@ class ExchangeRepositoryImpl internal constructor(
                 dao.update(e)
                 byKey[k] = e
                 updated++
+            } else if (l.bookId == null && bookId != null) {
+                // Same card, but its book only now arrived on this phone: link it.
+                val e = l.copy(bookId = bookId, chapterIndex = r.chapter)
+                dao.update(e)
+                byKey[k] = e
             }
         }
         val allById = all.associateBy { it.id }   // word and type never change, so the old rows still name each log

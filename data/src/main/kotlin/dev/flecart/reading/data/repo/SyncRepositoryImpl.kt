@@ -107,6 +107,9 @@ class SyncRepositoryImpl internal constructor(
     /** Takes (true) or releases (false) the persisted permission for a tree URI. */
     private val persist: (String, Boolean) -> Unit,
     private val folderName: (String) -> String?,
+    /** Holds this phone's id. Kept out of Android backups (noBackupFilesDir): a phone restored from another
+     *  phone's backup must not write under the same name. */
+    private val deviceIdFile: File,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : SyncRepository {
 
@@ -115,8 +118,13 @@ class SyncRepositoryImpl internal constructor(
     private val mutex = Mutex()
     @Volatile private var lastAttempt = 0L
 
-    private val deviceId: String = prefs.getString(K_DEVICE, null)
-        ?: UUID.randomUUID().toString().replace("-", "").take(12).also { prefs.edit().putString(K_DEVICE, it).apply() }
+    private val deviceId: String = deviceIdFile.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+        ?: UUID.randomUUID().toString().replace("-", "").take(12).also { id ->
+            deviceIdFile.parentFile?.mkdirs()
+            deviceIdFile.writeText(id)
+            // New phone (or prefs restored from another phone): what was merged so far is not known here.
+            prefs.edit().remove(K_STAMPS).remove(K_HASH).remove(K_SEEN).remove(K_LAST).commit()
+        }
     internal val ownName get() = "$PREFIX$deviceId.zip"
 
     private fun load() = SyncSettings(
@@ -132,8 +140,14 @@ class SyncRepositoryImpl internal constructor(
     override suspend fun setFolder(uri: String?) = withContext(Dispatchers.IO) {
         mutex.withLock {
             val old = settings.value.folderUri
+            if (uri != null) {
+                val taken = runCatching { persist(uri, true) }
+                if (taken.isFailure) {
+                    state.update { it.copy(error = "无法使用这个文件夹：${taken.exceptionOrNull()?.message}") }
+                    return@withLock
+                }
+            }
             if (old != null && old != uri) runCatching { persist(old, false) }
-            if (uri != null) persist(uri, true)
             prefs.edit().putString(K_FOLDER, uri).putString(K_FOLDER_NAME, uri?.let { runCatching { folderName(it) }.getOrNull() })
                 .remove(K_STAMPS).remove(K_HASH).commit()
             settings.value = load()
@@ -149,28 +163,34 @@ class SyncRepositoryImpl internal constructor(
         prefs.edit().putBoolean(K_BOOKS, include).apply(); settings.value = load()
     }
 
-    override suspend fun syncIfDue() {
+    private fun due(): Boolean {
         val s = settings.value
-        if (s.folderUri == null || !s.auto || clock() - lastAttempt < MIN_GAP_MS) return
-        syncNow()
+        return s.folderUri != null && s.auto && clock() - lastAttempt >= MIN_GAP_MS
     }
 
-    override suspend fun syncNow(): Result<MergeResult> = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            lastAttempt = clock()
-            val s = settings.value
-            val uri = s.folderUri ?: return@withLock Result.failure(IllegalStateException("还没有选择同步文件夹"))
-            state.update { it.copy(running = true, error = null) }
-            val result = runCatching { sync(folderFor(uri), s.includeBooks) }
-            val now = clock()
-            result.onSuccess { (merged, problems) ->
-                prefs.edit().putLong(K_LAST, now).apply()
-                state.value = SyncState(false, now, merged, problems)
-            }.onFailure { e ->
-                state.update { it.copy(running = false, error = "同步失败：${e.message ?: e.javaClass.simpleName}") }
-            }
-            result.map { it.first }
+    /** Callers that arrive while a sync runs wait for it, then return: so awaiting this means "up to date". */
+    override suspend fun syncIfDue() {
+        val s = settings.value
+        if (s.folderUri == null || !s.auto) return
+        withContext(Dispatchers.IO) { mutex.withLock { if (due()) syncLocked() } }
+    }
+
+    override suspend fun syncNow(): Result<MergeResult> = withContext(Dispatchers.IO) { mutex.withLock { syncLocked() } }
+
+    private suspend fun syncLocked(): Result<MergeResult> {
+        lastAttempt = clock()
+        val s = settings.value
+        val uri = s.folderUri ?: return Result.failure(IllegalStateException("还没有选择同步文件夹"))
+        state.update { it.copy(running = true, error = null) }
+        val result = runCatching { sync(folderFor(uri), s.includeBooks) }
+        val now = clock()
+        result.onSuccess { (merged, problems) ->
+            prefs.edit().putLong(K_LAST, now).apply()
+            state.value = SyncState(false, now, merged, problems)
+        }.onFailure { e ->
+            state.update { it.copy(running = false, error = "同步失败：${e.message ?: e.javaClass.simpleName}") }
         }
+        return result.map { it.first }
     }
 
     /** Returns what was merged and a message about files that could not be read (they are retried next time). */
@@ -187,14 +207,21 @@ class SyncRepositoryImpl internal constructor(
             exchange.backupIfOlderThan(BACKUP_EVERY_MS)
             val shelf = if (includeBooks) folder.list(BOOKS_DIR) else emptyMap()
             for ((name, stamp) in changed) {
+                // A book whose EPUB has not reached the folder yet: merge this file again next time, so the book
+                // (and its cards' link to it) arrives as soon as the EPUB does.
+                var waitingForBook = false
                 runCatching {
                     folder.open(name).use { input ->
                         exchange.mergeFrom(input) { book ->
                             val file = "${book.key}.epub"
-                            if (book.key in seen || file !in shelf) null else folder.open(file, BOOKS_DIR)
+                            when {
+                                book.key in seen -> null
+                                file !in shelf -> { waitingForBook = true; null }
+                                else -> folder.open(file, BOOKS_DIR)
+                            }
                         }
                     }
-                }.onSuccess { merged += it; stamps[name] = stamp }
+                }.onSuccess { merged += it; if (!waitingForBook) stamps[name] = stamp }
                     .onFailure { problems += "$name: ${it.message ?: it.javaClass.simpleName}" }
             }
         }
@@ -236,7 +263,6 @@ class SyncRepositoryImpl internal constructor(
         private const val K_FOLDER_NAME = "folder_name"
         private const val K_AUTO = "auto"
         private const val K_BOOKS = "books"
-        private const val K_DEVICE = "device"
         private const val K_LAST = "last_sync"
         private const val K_HASH = "last_hash"
         private const val K_STAMPS = "stamps"
@@ -249,6 +275,7 @@ class SyncRepositoryImpl internal constructor(
             return SyncRepositoryImpl(
                 exchange = exchange,
                 prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+                deviceIdFile = File(app.noBackupFilesDir, "sync_device_id"),
                 folderFor = { SafSyncFolder(resolver, Uri.parse(it)) },
                 persist = { uri, take ->
                     if (take) resolver.takePersistableUriPermission(Uri.parse(uri), flags)
